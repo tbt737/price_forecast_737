@@ -138,3 +138,32 @@ def test_forecast_commodity_delegates_to_predictor(monkeypatch: pytest.MonkeyPat
     out = forecast_commodity(object(), "gold", horizons=(30,), enable_ou=False)
     assert out["commodity_code"] == "DELEGATED"
     assert calls == ["fit:gold", "forecast"]
+
+
+def test_fit_drops_non_finite_prices() -> None:
+    """An ``inf``/``NaN`` price must not poison log-return volatility (NaN intervals)."""
+    df = _synthetic_price_df(n=320, seed=3)
+    df["value"] = df["value"].astype(float)
+    bad_date = df.loc[100, "date"]
+    df.loc[100, "value"] = np.inf
+    df.loc[101, "value"] = -np.inf
+    pred = CommodityPricePredictor(horizons=(30,), enable_gbm=False, enable_ou=False).fit(df, commodity_code="X")
+    assert bad_date not in pred._dates
+    assert all(np.isfinite(pred._values))
+    assert np.isfinite(pred._ret_sigma) and pred._ret_sigma > 0
+    result = pred.forecast()
+    for pt in result["horizons"]["30"]["points"]:
+        assert all(np.isfinite([pt["value"], pt["lower"], pt["upper"]]))
+
+
+def test_fit_collapses_duplicate_dates_last_wins() -> None:
+    """A duplicated date (e.g. a re-sent row) must not add a phantom step to the series."""
+    df = _synthetic_price_df(n=320, seed=4)
+    dup = df.iloc[[50]].copy()
+    dup["value"] = 123.0
+    pred = CommodityPricePredictor(horizons=(30,), enable_gbm=False, enable_ou=False).fit(
+        pd.concat([df, dup], ignore_index=True), commodity_code="X"
+    )
+    assert len(pred._dates) == len(set(pred._dates)) == 320
+    assert pred._dates == sorted(pred._dates)
+    assert pred._values[50] == 123.0
