@@ -138,3 +138,27 @@ def test_forecast_commodity_delegates_to_predictor(monkeypatch: pytest.MonkeyPat
     out = forecast_commodity(object(), "gold", horizons=(30,), enable_ou=False)
     assert out["commodity_code"] == "DELEGATED"
     assert calls == ["fit:gold", "forecast"]
+
+
+def test_fit_drops_non_finite_prices() -> None:
+    """An ``inf`` price must be treated like a missing one, never forecast from."""
+    df = _synthetic_price_df(n=320)
+    df.loc[df.index[-1], "value"] = float("inf")
+    df.loc[df.index[10], "value"] = float("-inf")
+    result = CommodityPricePredictor(enable_gbm=False).fit(df, commodity_code="DEMO").forecast()
+    assert result["available"] is True
+    assert np.isfinite(result["last_price"])
+    assert result["last_date"] == str(df["date"].iloc[-2])
+    for hz in result["horizons"].values():
+        assert all(np.isfinite(p["value"]) for p in hz["points"])
+
+
+def test_fit_dedupes_dates_keeping_last_occurrence() -> None:
+    """A duplicated date keeps one price (the last in input order), not two."""
+    df = _synthetic_price_df(n=320)
+    last = df["date"].iloc[-1]
+    dup = pd.DataFrame({"date": [last], "value": [999.0]})
+    pred = CommodityPricePredictor(enable_gbm=False).fit(pd.concat([df, dup], ignore_index=True))
+    result = pred.forecast()
+    assert result["last_price"] == pytest.approx(999.0)
+    assert len(pred._dates) == len(set(pred._dates)) == 320

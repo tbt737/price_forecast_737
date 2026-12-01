@@ -56,6 +56,15 @@ logger = logging.getLogger(__name__)
 ARTIFACT_VERSION = "cpp-v1"
 
 
+def _usable_prices(dates: Iterable[date], values: Iterable[float]) -> tuple[list[date], list[float]]:
+    """Keep only finite, strictly positive prices (models work in log space).
+
+    ``v > 0`` alone lets ``inf`` through, which would yield an "available" forecast
+    full of inf/NaN points that cannot be JSON-serialised by the API."""
+    clean = [(d, float(v)) for d, v in zip(dates, values, strict=True) if np.isfinite(v) and v > 0]
+    return [c[0] for c in clean], [c[1] for c in clean]
+
+
 def _next_business_days(last: date, count: int) -> list[date]:
     out: list[date] = []
     cursor = last
@@ -162,10 +171,11 @@ class CommodityPricePredictor:
             raise InvalidSeriesError("price_df requires date and value (or price) columns")
         df["date"] = pd.to_datetime(df["date"]).dt.date
         df["value"] = pd.to_numeric(df["value"], errors="coerce")
-        df = df.dropna(subset=["date", "value"]).sort_values("date")
-        clean = [(d, float(v)) for d, v in zip(df["date"], df["value"], strict=True) if v > 0]
-        dates = [c[0] for c in clean]
-        values = [c[1] for c in clean]
+        df = df.dropna(subset=["date", "value"])
+        # One price per day: a duplicated date (e.g. a re-exported CSV row) keeps its LAST
+        # occurrence in input order — mirrors the DB grain (one row per date per revision).
+        df = df.drop_duplicates(subset="date", keep="last").sort_values("date", kind="stable")
+        dates, values = _usable_prices(df["date"], df["value"])
         code = (commodity_code or "UNKNOWN").upper()
         base = {
             "commodity_code": code,
@@ -217,9 +227,7 @@ class CommodityPricePredictor:
             "currency": instrument.currency if instrument else None,
             "model": "ridge_ar",
         }
-        clean = [(d, v) for d, v in zip(dates, values, strict=True) if v > 0]
-        dates = [c[0] for c in clean]
-        values = [c[1] for c in clean]
+        dates, values = _usable_prices(dates, values)
         if len(values) < self.min_history:
             payload = {
                 **base,
