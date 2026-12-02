@@ -115,6 +115,21 @@ def test_propose_cycles_finds_short_and_long() -> None:
     assert any(abs(p - long_) < 0.3 * long_ for p in periods)  # ... and long recovered
 
 
+def test_propose_cycles_lower_bound_is_calendar_days_not_rows() -> None:
+    # LO_DAYS (~30 calendar days) must be converted to rows: on a ~252-rows/yr
+    # trading-day series a 24-row (~35-day) cycle is above the 1-month floor and
+    # must be searchable (it was silently excluded when 30 was read as 30 rows).
+    rpy = 252.0
+    n = int(rpy * 6)
+    t = np.arange(n, dtype=float)
+    rng = np.random.default_rng(1)
+    period = 24.0
+    logy = np.log(100.0) + 0.2 * np.sin(2 * np.pi * t / period) + rng.normal(0, 0.01, n)
+    periods = propose_cycles(logy, rows_per_year=rpy, n=4)
+    assert any(abs(p - period) < 0.15 * period for p in periods)
+    assert all(p >= 30.0 * rpy / 365.25 - 1e-9 for p in periods)
+
+
 def test_propose_cycles_empty_on_short_history() -> None:
     assert propose_cycles(np.log(np.linspace(100.0, 110.0, 80)), rows_per_year=300.0) == []
 
