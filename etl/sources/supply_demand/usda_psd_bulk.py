@@ -37,9 +37,18 @@ def _download_and_extract_csv() -> str:
 class UsdaPsdBulkSource(BaseSource):
     family = FactFamily.supply_demand_periodic
 
-    def __init__(self, specs: list[SupplyDemandSpec], *, fetch: Callable[[], str] | None = None) -> None:
+    def __init__(
+        self,
+        specs: list[SupplyDemandSpec],
+        *,
+        fetch: Callable[[], str] | None = None,
+        today: date | None = None,
+    ) -> None:
         self._specs = specs
         self._fetch = fetch or _download_and_extract_csv
+        # Pinned once per source: every record of one pull shares a single as-of date
+        # (no split batch if a run crosses midnight) and tests/backfills can inject it.
+        self._today = today
         self.source_code = specs[0].source_code if specs else "USDA_FAS"
 
     def collect(self) -> Iterable[NormalizedRecord]:
@@ -74,6 +83,7 @@ class UsdaPsdBulkSource(BaseSource):
                     units_by_metric.get(metric_code),
                 )
 
+        release_date = self._today or date.today()
         csv_content = self._fetch()
         if not csv_content.strip():
             raise RuntimeError("USDA PSD bulk CSV was empty")
@@ -144,9 +154,8 @@ class UsdaPsdBulkSource(BaseSource):
 
             end_date = start_date + timedelta(days=365)
 
-            # No look-ahead bias: set release date to today because this bulk file
-            # contains fully revised historical values.
-            release_date = date.today()
+            # No look-ahead bias: release_date is the pull date (``release_date`` above)
+            # because this bulk file contains fully revised historical values.
 
             payload = {
                 "commodity_code": target_comm_code,

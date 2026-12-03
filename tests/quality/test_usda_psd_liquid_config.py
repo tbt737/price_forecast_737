@@ -307,3 +307,22 @@ def test_bulk_connector_grain_and_provenance_collision_zero() -> None:
 def test_catalog_file_exists_next_to_sources() -> None:
     assert CATALOG_PATH.is_file()
     assert CONFIG_PATH.is_file()
+
+
+def test_bulk_connector_release_date_is_injected_and_uniform() -> None:
+    """Reproducibility: every record of one pull carries the injected as-of date —
+    never the wall clock, never split across a midnight boundary."""
+    from datetime import date
+
+    cfg = load_ingestion_config()
+    liquids = [
+        s
+        for s in cfg.supply_demand
+        if s.commodity_code in (*LIQUID_FULL_TRIAD, *LIQUID_PARTIAL)
+    ]
+    as_of = date(2026, 1, 15)
+    records = list(
+        UsdaPsdBulkSource(liquids, fetch=lambda: LIQUID_FIXTURE_CSV, today=as_of).collect()
+    )
+    assert records
+    assert {r.release_date for r in records} == {as_of}
