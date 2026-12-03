@@ -84,7 +84,7 @@ def build_connectors(
     # loudly instead of silently doing nothing; the "all" bucket just skips it.
     if which in ("supply_demand", "all") and config.supply_demand:
         if os.environ.get(PSD_INGEST_FLAG, "").strip().lower() == "true":
-            connectors.append(UsdaPsdBulkSource(config.supply_demand))
+            connectors.append(UsdaPsdBulkSource(config.supply_demand, today=today))
         elif which == "supply_demand":
             raise RuntimeError(
                 f"supply_demand ingest is gated OFF by default; set {PSD_INGEST_FLAG}=true "
