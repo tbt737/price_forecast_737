@@ -138,3 +138,30 @@ def test_forecast_commodity_delegates_to_predictor(monkeypatch: pytest.MonkeyPat
     out = forecast_commodity(object(), "gold", horizons=(30,), enable_ou=False)
     assert out["commodity_code"] == "DELEGATED"
     assert calls == ["fit:gold", "forecast"]
+
+
+def test_fit_drops_non_finite_prices() -> None:
+    """+inf passes a bare ``v > 0`` filter; it must never reach np.log / the models."""
+    df = _synthetic_price_df(n=320, seed=3)
+    df.loc[10, "value"] = np.inf
+    df.loc[20, "value"] = -np.inf
+    df.loc[30, "value"] = np.nan
+    result = CommodityPricePredictor(horizons=(30,), enable_gbm=False, enable_ou=False).fit(df).forecast()
+    assert result["available"] is True
+    assert result["history_points"] == 317
+    pts = result["horizons"]["30"]["points"]
+    assert all(np.isfinite([p["value"], p["lower"], p["upper"]]).all() for p in pts)
+
+
+def test_fit_deduplicates_dates_keeping_last_row() -> None:
+    """A concatenated frame with repeated dates must collapse to one price per date."""
+    df = _synthetic_price_df(n=320, seed=4)
+    dup = df.iloc[[100, 200]].copy()
+    dup["value"] = [111.0, 222.0]
+    combined = pd.concat([df, dup], ignore_index=True)
+    pred = CommodityPricePredictor(horizons=(30,), enable_gbm=False, enable_ou=False).fit(combined)
+    assert len(pred._dates) == 320
+    assert len(set(pred._dates)) == 320
+    assert pred._values[100] == 111.0
+    assert pred._values[200] == 222.0
+    assert pred._dates == sorted(pred._dates)
