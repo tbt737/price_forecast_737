@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 from ml.forecast import MIN_HISTORY, select_candidate
-from ml.predictor import CommodityPricePredictor, InsufficientHistoryError
+from ml.predictor import CommodityPricePredictor, InsufficientHistoryError, InvalidSeriesError
 
 
 def _synthetic_price_df(n: int = 320, *, seed: int = 0, start: date = date(2022, 1, 3)) -> pd.DataFrame:
@@ -138,3 +138,23 @@ def test_forecast_commodity_delegates_to_predictor(monkeypatch: pytest.MonkeyPat
     out = forecast_commodity(object(), "gold", horizons=(30,), enable_ou=False)
     assert out["commodity_code"] == "DELEGATED"
     assert calls == ["fit:gold", "forecast"]
+
+
+def test_non_finite_prices_are_dropped_not_propagated() -> None:
+    """A single +inf price must not reach the models (inf > 0 passed the old filter and
+    produced an ``available: True`` payload with NaN interval bands)."""
+    df = _synthetic_price_df(n=320)
+    df.loc[150, "value"] = np.inf
+    df.loc[151, "value"] = -np.inf
+    result = CommodityPricePredictor(horizons=(30,), enable_gbm=False, enable_ou=False).fit(df).forecast()
+    assert result["available"] is True
+    assert result["history_points"] == 318
+    for p in result["horizons"]["30"]["points"]:
+        assert np.isfinite(p["value"]) and np.isfinite(p["lower"]) and np.isfinite(p["upper"])
+
+
+def test_duplicate_dates_fail_closed() -> None:
+    df = _synthetic_price_df(n=320)
+    df = pd.concat([df, df.iloc[[10]]], ignore_index=True)
+    with pytest.raises(InvalidSeriesError, match="duplicate dates"):
+        CommodityPricePredictor(enable_gbm=False).fit(df)

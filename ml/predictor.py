@@ -75,6 +75,22 @@ def _naive_interval(
     return point, point * np.exp(-band), point * np.exp(band)
 
 
+def _clean_positive(dates: Iterable[date], values: Iterable[float]) -> tuple[list[date], list[float]]:
+    """Keep only finite, strictly positive prices (the models work in log space).
+
+    ``v > 0`` alone is not enough: ``inf > 0`` is True, and a single ±inf price turns
+    every log-return, rolling mean and ridge solve into NaN while the payload still
+    reports ``available: True``."""
+    out_d: list[date] = []
+    out_v: list[float] = []
+    for d, v in zip(dates, values, strict=True):
+        fv = float(v)
+        if np.isfinite(fv) and fv > 0:
+            out_d.append(d)
+            out_v.append(fv)
+    return out_d, out_v
+
+
 def _business_days_ahead(start: date, n: int) -> date:
     return _next_business_days(start, n)[-1]
 
@@ -162,10 +178,13 @@ class CommodityPricePredictor:
             raise InvalidSeriesError("price_df requires date and value (or price) columns")
         df["date"] = pd.to_datetime(df["date"]).dt.date
         df["value"] = pd.to_numeric(df["value"], errors="coerce")
-        df = df.dropna(subset=["date", "value"]).sort_values("date")
-        clean = [(d, float(v)) for d, v in zip(df["date"], df["value"], strict=True) if v > 0]
-        dates = [c[0] for c in clean]
-        values = [c[1] for c in clean]
+        df = df.dropna(subset=["date", "value"]).sort_values("date", kind="stable")
+        dupes = df["date"][df["date"].duplicated()]
+        if not dupes.empty:
+            # Fail closed: two prices for one date is ambiguous (which is the as-of value?)
+            # and would double-weight that day in every lag/return feature.
+            raise InvalidSeriesError(f"price_df has duplicate dates, e.g. {sorted(set(dupes))[:3]}")
+        dates, values = _clean_positive(df["date"], df["value"])
         code = (commodity_code or "UNKNOWN").upper()
         base = {
             "commodity_code": code,
@@ -217,9 +236,7 @@ class CommodityPricePredictor:
             "currency": instrument.currency if instrument else None,
             "model": "ridge_ar",
         }
-        clean = [(d, v) for d, v in zip(dates, values, strict=True) if v > 0]
-        dates = [c[0] for c in clean]
-        values = [c[1] for c in clean]
+        dates, values = _clean_positive(dates, values)
         if len(values) < self.min_history:
             payload = {
                 **base,
