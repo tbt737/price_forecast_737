@@ -138,3 +138,25 @@ def test_forecast_commodity_delegates_to_predictor(monkeypatch: pytest.MonkeyPat
     out = forecast_commodity(object(), "gold", horizons=(30,), enable_ou=False)
     assert out["commodity_code"] == "DELEGATED"
     assert calls == ["fit:gold", "forecast"]
+
+
+def test_fit_drops_non_finite_prices() -> None:
+    """``+inf`` passes ``v > 0``; it must not reach np.log and yield NaN bands."""
+    df = _synthetic_price_df(n=320, seed=5)
+    df.loc[150, "value"] = np.inf
+    df.loc[151, "value"] = np.nan
+    result = CommodityPricePredictor(horizons=(30,), enable_gbm=False, enable_ou=False).fit(df).forecast()
+    assert result["available"] is True
+    assert result["history_points"] == 318
+    for pt in result["horizons"]["30"]["points"]:
+        assert all(np.isfinite(pt[k]) for k in ("value", "lower", "upper"))
+
+
+def test_fit_deduplicates_dates_last_wins() -> None:
+    """A re-appended tail must not inflate history_points; the last row per date wins."""
+    df = _synthetic_price_df(n=320, seed=6)
+    tail = df.tail(5).assign(value=lambda f: f["value"] * 1.01)
+    dup = pd.concat([df, tail], ignore_index=True)
+    a = CommodityPricePredictor(horizons=(30,), enable_gbm=False, enable_ou=False).fit(dup).forecast()
+    assert a["history_points"] == 320
+    assert a["last_price"] == round(float(tail["value"].iloc[-1]), 4)
