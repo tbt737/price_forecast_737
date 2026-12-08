@@ -26,6 +26,7 @@ class CsvPriceSource(BaseSource):
         self.source_code = spec.source_code
 
     def collect(self) -> Iterable[NormalizedRecord]:
+        import numpy as np
         import pandas as pd
 
         spec = self.spec
@@ -57,7 +58,10 @@ class CsvPriceSource(BaseSource):
 
         days = pd.to_datetime(frame[spec.date_column], format=spec.date_format, errors="coerce")
         values = pd.to_numeric(frame[spec.value_column], errors="coerce")
-        good = days.notna() & values.notna() & (values > 0)
+        # ``read_csv`` parses "inf"/"Infinity" cells as +inf, which passes ``> 0``; one such
+        # cell would turn that day's mean/max aggregate into inf and the whole day would then
+        # be rejected by validation (NON_FINITE_VALUE). Drop the bad row, keep the day.
+        good = days.notna() & values.notna() & np.isfinite(values) & (values > 0)
         clean = pd.DataFrame({"d": days[good].dt.date, "v": values[good]})
         series = clean.groupby("d")["v"].agg(spec.aggregate)
 
