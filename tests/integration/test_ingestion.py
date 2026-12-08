@@ -156,3 +156,27 @@ def test_nasa_ingest_writes_weather(seeded_session: Session) -> None:
     report = write_batch(seeded_session, source.gate().accepted, dry_run=False)
     assert report.inserted == 3 and report.committed is True  # 2 temp + 1 precip
     assert _count(seeded_session, FactWeatherDaily) == 3
+
+
+def test_csv_price_source_drops_non_finite_rows_not_days(tmp_path) -> None:
+    # An "inf" cell must not poison the day's aggregate (mean -> inf -> whole day rejected).
+    csv = tmp_path / "chili.csv"
+    csv.write_text(
+        "Price,Date\n"
+        "1000,02 Jan 2025\n"
+        "inf,02 Jan 2025\n"
+        "1200,02 Jan 2025\n"
+        "2000,03 Jan 2025\n",
+        encoding="utf-8",
+    )
+    spec = CsvImportSpec(
+        name="t", path=str(csv), commodity_code="ALPHA", instrument_code="INST1", currency="INR",
+        source_code="manual", value_column="Price", date_column="Date",
+        date_format="%d %b %Y", aggregate="mean",
+    )
+    records = list(CsvPriceSource(spec).collect())
+    assert {r.observation_date.isoformat(): float(r.value) for r in records} == {
+        "2025-01-02": 1100.0,
+        "2025-01-03": 2000.0,
+    }
+    assert all(gate_record(r) == [] for r in records)
