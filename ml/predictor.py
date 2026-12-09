@@ -16,6 +16,7 @@ spec ``docs/deep-research-report-baotoandongtien.md``):
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Iterable
 from datetime import date, timedelta
 from pathlib import Path
@@ -73,6 +74,21 @@ def _naive_interval(
     s = np.arange(1, steps + 1)
     band = z * ret_sigma * np.sqrt(s)
     return point, point * np.exp(-band), point * np.exp(band)
+
+
+def _clean_series(dates: Iterable[date], values: Iterable[float]) -> tuple[list[date], list[float]]:
+    """Keep only finite, strictly positive prices, one per date, in date order.
+
+    ``inf`` passes a bare ``v > 0`` check and poisons the log series (NaN bands), and
+    duplicate dates would be counted as extra observations — so both are removed here.
+    On a duplicate date the LAST occurrence in input order wins (deterministic)."""
+    by_date: dict[date, float] = {}
+    for d, v in zip(dates, values, strict=True):
+        fv = float(v)
+        if math.isfinite(fv) and fv > 0:
+            by_date[d] = fv
+    ordered = sorted(by_date.items())
+    return [d for d, _ in ordered], [v for _, v in ordered]
 
 
 def _business_days_ahead(start: date, n: int) -> date:
@@ -162,10 +178,8 @@ class CommodityPricePredictor:
             raise InvalidSeriesError("price_df requires date and value (or price) columns")
         df["date"] = pd.to_datetime(df["date"]).dt.date
         df["value"] = pd.to_numeric(df["value"], errors="coerce")
-        df = df.dropna(subset=["date", "value"]).sort_values("date")
-        clean = [(d, float(v)) for d, v in zip(df["date"], df["value"], strict=True) if v > 0]
-        dates = [c[0] for c in clean]
-        values = [c[1] for c in clean]
+        df = df.dropna(subset=["date", "value"])
+        dates, values = _clean_series(df["date"], df["value"])
         code = (commodity_code or "UNKNOWN").upper()
         base = {
             "commodity_code": code,
@@ -217,9 +231,7 @@ class CommodityPricePredictor:
             "currency": instrument.currency if instrument else None,
             "model": "ridge_ar",
         }
-        clean = [(d, v) for d, v in zip(dates, values, strict=True) if v > 0]
-        dates = [c[0] for c in clean]
-        values = [c[1] for c in clean]
+        dates, values = _clean_series(dates, values)
         if len(values) < self.min_history:
             payload = {
                 **base,
