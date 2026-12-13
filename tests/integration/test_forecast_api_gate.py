@@ -107,7 +107,7 @@ def test_forecast_rejects_unknown_fields(monkeypatch, clean_settings_cache):
 
 
 # ── safe error mapping / no leakage ──────────────────────────────────────────
-def test_forecast_engine_error_is_503_without_leak(monkeypatch, clean_settings_cache):
+def test_forecast_engine_error_is_503_without_leak(monkeypatch, clean_settings_cache, caplog):
     def boom(db, code, **kw):
         raise RuntimeError("boom secret=postgres://u:p@host/db path=/srv/app/ml/forecast.py")
 
@@ -117,6 +117,10 @@ def test_forecast_engine_error_is_503_without_leak(monkeypatch, clean_settings_c
     body = r.text
     for leak in ("boom", "secret", "postgres", "Traceback", "/srv", "forecast.py"):
         assert leak not in body
+    # ...but the failure IS recorded server-side so operators can diagnose the 503.
+    failures = [r for r in caplog.records if r.name == "app.routers.forecast" and r.levelname == "ERROR"]
+    assert failures and failures[0].exc_info is not None
+    assert "GOLD" in failures[0].getMessage()
 
 
 def test_forecast_unavailable_is_404(monkeypatch, clean_settings_cache):
