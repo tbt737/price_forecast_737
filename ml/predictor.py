@@ -79,6 +79,15 @@ def _business_days_ahead(start: date, n: int) -> date:
     return _next_business_days(start, n)[-1]
 
 
+def _clean_positive(dates: Iterable[date], values: Iterable[float]) -> tuple[list[date], list[float]]:
+    """Keep only finite, strictly positive prices (the model works in log space).
+
+    ``v > 0`` alone lets ``inf`` through (``inf > 0``), which then propagates into
+    ``inf``/``NaN`` forecast points and a non-JSON-serialisable payload."""
+    clean = [(d, float(v)) for d, v in zip(dates, values, strict=True) if np.isfinite(v) and v > 0]
+    return [c[0] for c in clean], [c[1] for c in clean]
+
+
 class CommodityPredictorError(Exception):
     """Base error for the production predictor."""
 
@@ -162,10 +171,15 @@ class CommodityPricePredictor:
             raise InvalidSeriesError("price_df requires date and value (or price) columns")
         df["date"] = pd.to_datetime(df["date"]).dt.date
         df["value"] = pd.to_numeric(df["value"], errors="coerce")
-        df = df.dropna(subset=["date", "value"]).sort_values("date")
-        clean = [(d, float(v)) for d, v in zip(df["date"], df["value"], strict=True) if v > 0]
-        dates = [c[0] for c in clean]
-        values = [c[1] for c in clean]
+        df = df.dropna(subset=["date", "value"]).sort_values("date", kind="stable")
+        dup = df["date"].duplicated(keep=False)
+        if dup.any():
+            # One price per date (the DB path guarantees this via the latest-revision
+            # read + unique grain). Silently keeping duplicates would add phantom rows
+            # and make the anchor price depend on sort order — fail closed instead.
+            sample = sorted({str(d) for d in df.loc[dup, "date"]})[:5]
+            raise InvalidSeriesError(f"price_df has duplicate dates (e.g. {sample}); pass one value per date")
+        dates, values = _clean_positive(df["date"], df["value"])
         code = (commodity_code or "UNKNOWN").upper()
         base = {
             "commodity_code": code,
@@ -217,9 +231,7 @@ class CommodityPricePredictor:
             "currency": instrument.currency if instrument else None,
             "model": "ridge_ar",
         }
-        clean = [(d, v) for d, v in zip(dates, values, strict=True) if v > 0]
-        dates = [c[0] for c in clean]
-        values = [c[1] for c in clean]
+        dates, values = _clean_positive(dates, values)
         if len(values) < self.min_history:
             payload = {
                 **base,

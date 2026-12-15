@@ -138,3 +138,30 @@ def test_forecast_commodity_delegates_to_predictor(monkeypatch: pytest.MonkeyPat
     out = forecast_commodity(object(), "gold", horizons=(30,), enable_ou=False)
     assert out["commodity_code"] == "DELEGATED"
     assert calls == ["fit:gold", "forecast"]
+
+
+def test_fit_rejects_duplicate_dates() -> None:
+    """Duplicate dates would add phantom rows and make the anchor sort-order dependent."""
+    from ml.predictor import InvalidSeriesError
+
+    df = _synthetic_price_df(n=300, seed=3)
+    dup = pd.concat([df, df.iloc[-3:].assign(value=lambda x: x["value"] * 2.0)], ignore_index=True)
+    with pytest.raises(InvalidSeriesError, match="duplicate dates"):
+        CommodityPricePredictor(horizons=(30,), enable_gbm=False, enable_ou=False).fit(dup)
+
+
+def test_fit_drops_non_finite_prices() -> None:
+    """``inf`` passes a bare ``v > 0`` filter; it must be dropped, never forecast from."""
+    df = _synthetic_price_df(n=300, seed=4)
+    df.loc[df.index[-1], "value"] = np.inf
+    df.loc[df.index[10], "value"] = -np.inf
+    result = (
+        CommodityPricePredictor(horizons=(30,), enable_gbm=False, enable_ou=False)
+        .fit(df, commodity_code="FINITE")
+        .forecast()
+    )
+    assert result["available"] is True
+    assert result["history_points"] == 298
+    assert np.isfinite(result["last_price"])
+    for pt in result["horizons"]["30"]["points"]:
+        assert all(np.isfinite(pt[k]) for k in ("value", "lower", "upper"))
