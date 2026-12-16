@@ -138,3 +138,27 @@ def test_forecast_commodity_delegates_to_predictor(monkeypatch: pytest.MonkeyPat
     out = forecast_commodity(object(), "gold", horizons=(30,), enable_ou=False)
     assert out["commodity_code"] == "DELEGATED"
     assert calls == ["fit:gold", "forecast"]
+
+
+def test_non_finite_prices_are_dropped_before_fit() -> None:
+    """``inf`` passes ``v > 0``; it must not reach the models or yield NaN interval bands."""
+    df = _synthetic_price_df(n=320, seed=5)
+    df.loc[150, "value"] = np.inf
+    df.loc[151, "value"] = -np.inf
+    result = CommodityPricePredictor(horizons=(30,), enable_gbm=False).fit(df, commodity_code="SYNTH").forecast()
+    assert result["available"] is True
+    assert result["history_points"] == 318
+    for pt in result["horizons"]["30"]["points"]:
+        assert all(np.isfinite(pt[k]) for k in ("value", "lower", "upper"))
+
+
+def test_duplicate_dates_collapse_to_last_occurrence() -> None:
+    df = _synthetic_price_df(n=320, seed=6)
+    dup = df.iloc[:40].assign(value=lambda f: f["value"] * 2.0)
+    pred = CommodityPricePredictor(horizons=(30,), enable_gbm=False).fit(
+        pd.concat([df, dup], ignore_index=True), commodity_code="SYNTH"
+    )
+    assert len(pred._dates) == len(set(pred._dates)) == 320
+    assert pred._dates == sorted(pred._dates)
+    assert pred._values[0] == pytest.approx(float(df["value"].iloc[0]) * 2.0)
+    assert pred.forecast()["history_points"] == 320

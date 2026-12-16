@@ -79,6 +79,30 @@ def _business_days_ahead(start: date, n: int) -> date:
     return _next_business_days(start, n)[-1]
 
 
+def _clean_price_series(dates: Iterable[date], values: Iterable[float]) -> tuple[list[date], list[float]]:
+    """Keep finite, strictly positive prices with one value per date, sorted by date.
+
+    ``v > 0`` alone lets ``inf`` through (``log(inf)`` then poisons every model and the
+    payload ships NaN interval bands), and a duplicated date would silently corrupt the
+    AR lags. When a date repeats, the LAST occurrence in input order wins — the same
+    "latest row is authoritative" convention as revisions. Deterministic for equal input.
+    """
+    latest: dict[date, float] = {}
+    dropped = 0
+    for d, v in zip(dates, values, strict=True):
+        fv = float(v)
+        if not (np.isfinite(fv) and fv > 0):
+            dropped += 1
+            continue
+        if d in latest:
+            dropped += 1
+        latest[d] = fv
+    if dropped:
+        logger.warning("price series cleaning dropped %d non-finite/non-positive/duplicate rows", dropped)
+    ordered = sorted(latest)
+    return ordered, [latest[d] for d in ordered]
+
+
 class CommodityPredictorError(Exception):
     """Base error for the production predictor."""
 
@@ -162,10 +186,8 @@ class CommodityPricePredictor:
             raise InvalidSeriesError("price_df requires date and value (or price) columns")
         df["date"] = pd.to_datetime(df["date"]).dt.date
         df["value"] = pd.to_numeric(df["value"], errors="coerce")
-        df = df.dropna(subset=["date", "value"]).sort_values("date")
-        clean = [(d, float(v)) for d, v in zip(df["date"], df["value"], strict=True) if v > 0]
-        dates = [c[0] for c in clean]
-        values = [c[1] for c in clean]
+        df = df.dropna(subset=["date", "value"])
+        dates, values = _clean_price_series(df["date"], df["value"])
         code = (commodity_code or "UNKNOWN").upper()
         base = {
             "commodity_code": code,
@@ -209,17 +231,13 @@ class CommodityPricePredictor:
 
         commodity = loaded["commodity"]
         instrument = loaded["instrument"]
-        dates: list[date] = list(loaded["dates"])
-        values: list[float] = list(loaded["values"])
+        dates, values = _clean_price_series(loaded["dates"], loaded["values"])
         base: dict[str, Any] = {
             "commodity_code": commodity.commodity_code,
             "instrument_code": instrument.instrument_code if instrument else None,
             "currency": instrument.currency if instrument else None,
             "model": "ridge_ar",
         }
-        clean = [(d, v) for d, v in zip(dates, values, strict=True) if v > 0]
-        dates = [c[0] for c in clean]
-        values = [c[1] for c in clean]
         if len(values) < self.min_history:
             payload = {
                 **base,
