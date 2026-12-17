@@ -208,6 +208,21 @@ def main(argv: list[str] | None = None) -> int:
         # status UPDATE is one-way. Same rule as weekly_movers_alert's --limit.
         print("Error: --limit must be >= 1", file=sys.stderr)
         return 2
+    # The expire UPDATE is one-way, so refuse windows that would expire rows whose real
+    # actual can still arrive: a negative grace makes every lookup window empty, and an
+    # expiry shorter than the grace window expires a row before its last eligible
+    # (weekend/holiday-shifted) actual could be priced.
+    if args.grace_days < 0:
+        print("Error: --grace-days must be >= 0", file=sys.stderr)
+        return 2
+    if args.expire_after_days < args.grace_days:
+        print("Error: --expire-after-days must be >= --grace-days", file=sys.stderr)
+        return 2
+    if args.write and as_of > date.today():
+        # A future as-of makes not-yet-matured rows "due" with no possible actual, so a
+        # --write would expire them irreversibly. Dry-run previews stay allowed.
+        print("Error: --as-of cannot be in the future with --write", file=sys.stderr)
+        return 2
 
     session = _open_session()
     try:
