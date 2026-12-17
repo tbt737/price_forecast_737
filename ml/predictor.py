@@ -16,6 +16,7 @@ spec ``docs/deep-research-report-baotoandongtien.md``):
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Iterable
 from datetime import date, timedelta
 from pathlib import Path
@@ -163,7 +164,9 @@ class CommodityPricePredictor:
         df["date"] = pd.to_datetime(df["date"]).dt.date
         df["value"] = pd.to_numeric(df["value"], errors="coerce")
         df = df.dropna(subset=["date", "value"]).sort_values("date")
-        clean = [(d, float(v)) for d, v in zip(df["date"], df["value"], strict=True) if v > 0]
+        # ``dropna`` removes NaN but keeps ±inf (``inf > 0`` is True); one inf price makes
+        # log/diff/std NaN and silently yields NaN interval bands. Keep finite positives only.
+        clean = [(d, float(v)) for d, v in zip(df["date"], df["value"], strict=True) if math.isfinite(v) and v > 0]
         dates = [c[0] for c in clean]
         values = [c[1] for c in clean]
         code = (commodity_code or "UNKNOWN").upper()
@@ -217,7 +220,7 @@ class CommodityPricePredictor:
             "currency": instrument.currency if instrument else None,
             "model": "ridge_ar",
         }
-        clean = [(d, v) for d, v in zip(dates, values, strict=True) if v > 0]
+        clean = [(d, v) for d, v in zip(dates, values, strict=True) if math.isfinite(v) and v > 0]
         dates = [c[0] for c in clean]
         values = [c[1] for c in clean]
         if len(values) < self.min_history:

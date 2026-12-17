@@ -138,3 +138,16 @@ def test_forecast_commodity_delegates_to_predictor(monkeypatch: pytest.MonkeyPat
     out = forecast_commodity(object(), "gold", horizons=(30,), enable_ou=False)
     assert out["commodity_code"] == "DELEGATED"
     assert calls == ["fit:gold", "forecast"]
+
+
+def test_fit_drops_non_finite_prices() -> None:
+    """``dropna`` keeps ±inf and ``inf > 0`` is True: one inf price used to make ret_sigma
+    NaN and return NaN interval bands without any error. Non-finite rows must be dropped."""
+    df = _synthetic_price_df(n=320)
+    df.loc[100, "value"] = np.inf
+    df.loc[150, "value"] = -np.inf
+    pred = CommodityPricePredictor(enable_gbm=False, enable_ou=False, horizons=(30,)).fit(df, commodity_code="DEMO")
+    result = pred.forecast()
+    assert result["available"] is True and result["history_points"] == 318
+    for pt in result["horizons"]["30"]["points"]:
+        assert all(np.isfinite(pt[k]) for k in ("value", "lower", "upper"))
