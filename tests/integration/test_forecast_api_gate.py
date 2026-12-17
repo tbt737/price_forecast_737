@@ -119,6 +119,20 @@ def test_forecast_engine_error_is_503_without_leak(monkeypatch, clean_settings_c
         assert leak not in body
 
 
+def test_forecast_engine_error_is_logged_server_side(monkeypatch, clean_settings_cache, caplog):
+    # The 503 hides internals from the client, but the failure must still reach the
+    # server log with its traceback — otherwise engine outages are invisible to operators.
+    def boom(db, code, **kw):
+        raise RuntimeError("engine exploded")
+
+    client, _ = _build(monkeypatch, enabled=True, fake_forecast=boom)
+    with caplog.at_level("ERROR", logger="app.routers.forecast"):
+        r = client.post("/forecast", json={"commodity_code": "GOLD", "horizon_days": 30})
+    assert r.status_code == 503
+    recs = [rec for rec in caplog.records if rec.name == "app.routers.forecast"]
+    assert recs and recs[0].exc_info is not None and "GOLD" in recs[0].getMessage()
+
+
 def test_forecast_unavailable_is_404(monkeypatch, clean_settings_cache):
     def unavail(db, code, **kw):
         return {"available": False, "reason": "need >= 252 positive prices, have 10"}
