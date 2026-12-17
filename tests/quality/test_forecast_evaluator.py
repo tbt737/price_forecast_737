@@ -168,3 +168,25 @@ def test_select_pending_omits_limit_clause_only_when_unset() -> None:
     assert "LIMIT" not in captured[-1][0]  # unset ⇒ no clause, as before
     E._select_pending(_S(), date(2026, 6, 29), None, None, 5)
     assert "LIMIT" in captured[-1][0] and captured[-1][1]["limit"] == 5
+
+
+def test_main_rejects_windows_that_would_expire_live_rows(monkeypatch) -> None:
+    """Expiry is one-way. A negative grace empties every actual lookup, an expiry shorter
+    than the grace window expires rows whose shifted actual can still land, and a future
+    --as-of with --write expires not-yet-matured rows. All refused before a session opens."""
+    def _boom():
+        raise AssertionError("must reject before opening a session")
+
+    monkeypatch.setattr(E, "_open_session", _boom)
+    assert E.main(["--grace-days", "-1"]) == 2
+    assert E.main(["--grace-days", "4", "--expire-after-days", "2"]) == 2
+    assert E.main(["--expire-after-days", "-5", "--write"]) == 2
+    assert E.main(["--as-of", "2999-01-01", "--write"]) == 2
+
+
+def test_future_as_of_dry_run_still_allowed(monkeypatch) -> None:
+    fake = FakeSession()
+    monkeypatch.setattr(E, "_open_session", lambda: fake)
+    monkeypatch.setattr(E, "_select_pending", lambda *a, **k: [])
+    assert E.main(["--as-of", "2999-01-01"]) == 0
+    assert not any("update" in s.lower() for s, _ in fake.executed)
