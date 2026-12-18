@@ -74,9 +74,9 @@ Finance) → `python apply_views.py --apply`.
 - After that, `POST /forecast {"commodity_code":"GOLD","horizon_days":30}` returns a full
   forecast (e.g. GOLD/COPPER/CRUDE_OIL each carry ~504 sessions from a 2y ingest).
 
-### Known non-environment test failure
+### Weekly-movers exit-code tests use dates relative to today
 
-- `tests/quality/test_weekly_movers.py::test_main_exit_codes` fails purely because it is
-  wall-clock-dependent: its fixture pins `last_date=2026-07-21` and the freshness gate
-  refuses to send once "today" is more than 3 trading days later. This is not a
-  dependency/setup problem; the rest of the suite passes.
+- `main()` in `scripts/weekly_movers_alert.py` measures freshness against the real
+  clock. The fixtures in `tests/quality/test_weekly_movers.py` therefore date the
+  forecast stub from `date.today()` (and `today-60d` for the stale-data path). A
+  hardcoded `last_date` silently fails CI a few trading days after it is written.
