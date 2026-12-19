@@ -138,3 +138,35 @@ def test_forecast_commodity_delegates_to_predictor(monkeypatch: pytest.MonkeyPat
     out = forecast_commodity(object(), "gold", horizons=(30,), enable_ou=False)
     assert out["commodity_code"] == "DELEGATED"
     assert calls == ["fit:gold", "forecast"]
+
+
+def test_non_finite_price_is_dropped_not_propagated_to_bands() -> None:
+    """``inf > 0`` is True — an inf price must be dropped, not turned into NaN bands."""
+    df = _synthetic_price_df(n=320)
+    df.loc[150, "value"] = np.inf
+    df.loc[160, "value"] = -np.inf
+    result = CommodityPricePredictor(horizons=(30,), enable_gbm=False, enable_ou=False).fit(df).forecast()
+    assert result["available"] is True
+    assert result["history_points"] == 318
+    for pt in result["horizons"]["30"]["points"]:
+        assert all(np.isfinite(pt[k]) for k in ("value", "lower", "upper"))
+
+
+def test_duplicate_price_dates_keep_last_occurrence() -> None:
+    df = _synthetic_price_df(n=320)
+    last_date = df["date"].iloc[-1]
+    dup = pd.DataFrame({"date": [df["date"].iloc[10], last_date], "value": [1.0, 123.0]})
+    result = (
+        CommodityPricePredictor(horizons=(30,), enable_gbm=False, enable_ou=False)
+        .fit(pd.concat([df, dup], ignore_index=True))
+        .forecast()
+    )
+    assert result["history_points"] == 320
+    assert result["last_price"] == 123.0
+
+
+def test_duplicate_exog_dates_do_not_crash_fit() -> None:
+    df = _synthetic_price_df(n=320)
+    exog = pd.DataFrame({"as_of_date": list(df["date"]) + [df["date"].iloc[5]], "f1": np.arange(321, dtype=float)})
+    pred = CommodityPricePredictor(horizons=(30,), enable_gbm=False, enable_ou=False).fit(df, exog)
+    assert pred.forecast()["available"] is True

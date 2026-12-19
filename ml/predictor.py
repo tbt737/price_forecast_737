@@ -79,6 +79,29 @@ def _business_days_ahead(start: date, n: int) -> date:
     return _next_business_days(start, n)[-1]
 
 
+def _clean_price_series(dates: Iterable[date], values: Iterable[float]) -> tuple[list[date], list[float]]:
+    """Keep only finite, strictly positive prices, one per date, in date order.
+
+    Shared by the in-memory and session fit paths. ``inf > 0`` is True, so a bare
+    ``v > 0`` filter lets ``inf`` through and ``np.log`` turns it into NaN interval
+    bands; duplicate dates would be double-counted by the walk-forward backtest. On a
+    duplicate date the LAST occurrence (in input order) wins, matching the
+    latest-revision rule in ``load_price_series``.
+    """
+    by_date: dict[date, float] = {}
+    dropped = 0
+    for d, v in zip(dates, values, strict=True):
+        fv = float(v)
+        if not (np.isfinite(fv) and fv > 0):
+            dropped += 1
+            continue
+        by_date[d] = fv
+    if dropped:
+        logger.warning("Dropped %d non-finite or non-positive price(s)", dropped)
+    out_dates = sorted(by_date)
+    return out_dates, [by_date[d] for d in out_dates]
+
+
 class CommodityPredictorError(Exception):
     """Base error for the production predictor."""
 
@@ -162,10 +185,8 @@ class CommodityPricePredictor:
             raise InvalidSeriesError("price_df requires date and value (or price) columns")
         df["date"] = pd.to_datetime(df["date"]).dt.date
         df["value"] = pd.to_numeric(df["value"], errors="coerce")
-        df = df.dropna(subset=["date", "value"]).sort_values("date")
-        clean = [(d, float(v)) for d, v in zip(df["date"], df["value"], strict=True) if v > 0]
-        dates = [c[0] for c in clean]
-        values = [c[1] for c in clean]
+        df = df.dropna(subset=["date", "value"])
+        dates, values = _clean_price_series(df["date"], df["value"])
         code = (commodity_code or "UNKNOWN").upper()
         base = {
             "commodity_code": code,
@@ -217,9 +238,7 @@ class CommodityPricePredictor:
             "currency": instrument.currency if instrument else None,
             "model": "ridge_ar",
         }
-        clean = [(d, v) for d, v in zip(dates, values, strict=True) if v > 0]
-        dates = [c[0] for c in clean]
-        values = [c[1] for c in clean]
+        dates, values = _clean_price_series(dates, values)
         if len(values) < self.min_history:
             payload = {
                 **base,
@@ -636,6 +655,11 @@ class CommodityPricePredictor:
         nan_cols = df.columns[df.isna().all()].tolist()
         if nan_cols:
             df = df.drop(columns=nan_cols)
+        if df.index.has_duplicates:
+            # reindex() refuses duplicate labels; keep the last row per date (same rule
+            # as the price series) instead of failing with an opaque pandas error.
+            logger.warning("Exog frame has %d duplicate date(s); keeping the last", int(df.index.duplicated().sum()))
+            df = df[~df.index.duplicated(keep="last")]
         df = impute_exog(df, dates)
         names = [str(c) for c in df.columns.tolist()]
         return df.to_numpy(dtype=float), names
