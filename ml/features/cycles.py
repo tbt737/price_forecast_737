@@ -37,7 +37,9 @@ def propose_cycles(
         return []
     t = np.arange(m, dtype=float)
     detrended = y - np.polyval(np.polyfit(t, y, 1), t)
-    lo_rows = max(2.0, lo_days)
+    # ``lo_days`` is calendar days; convert to rows like ``hi_rows`` below. Using it
+    # raw as a row count made the floor 30 *weeks* on weekly-sampled series.
+    lo_rows = max(2.0, lo_days * rows_per_year / 365.25)
     hi_rows = min(hi_years * rows_per_year, m / 2.0)  # need >= 2 repetitions
     if hi_rows <= lo_rows:
         return []

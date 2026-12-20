@@ -115,6 +115,22 @@ def test_propose_cycles_finds_short_and_long() -> None:
     assert any(abs(p - long_) < 0.3 * long_ for p in periods)  # ... and long recovered
 
 
+def test_propose_cycles_short_floor_is_calendar_days_not_rows() -> None:
+    # Weekly-sampled produce series: a quarterly (13-row) cycle is far above the
+    # ~30-calendar-day floor, so it must be proposed. Treating lo_days as rows made
+    # the floor 30 weeks and left only the ACF multiples (39, 52, ...) behind.
+    rpy = 52.0
+    n = int(rpy * 10)
+    t = np.arange(n, dtype=float)
+    rng = np.random.default_rng(0)
+    period = 13.0
+    logy = np.log(100.0) + 0.001 * t + 0.15 * np.sin(2 * np.pi * t / period) + rng.normal(0, 0.02, n)
+    periods = propose_cycles(logy, rows_per_year=rpy)
+    assert any(abs(p - period) < 0.15 * period for p in periods)
+    # ... and nothing shorter than ~30 calendar days (≈4.3 weekly rows) is proposed.
+    assert min(periods) >= 30.0 * rpy / 365.25
+
+
 def test_propose_cycles_empty_on_short_history() -> None:
     assert propose_cycles(np.log(np.linspace(100.0, 110.0, 80)), rows_per_year=300.0) == []
 
