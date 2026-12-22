@@ -4,6 +4,23 @@
      What shipped (files + contract) · invariants touched · gate numbers · new rules.
      No logs, no transcripts. Prune entries that stop being true. -->
 
+## 2026-12-22 CONSOLIDATE-1 — branch `claude/sharp-hopper-92kn7d`, NOT merged
+Scheduled reviews had left ~95 unmerged branches re-fixing the same items. This branch
+collects the distinct fixes that still apply; supersede the older `sharp-hopper-*` ones with it.
+**Production findings (ingest logs, 12 of 12 days, job green each time):**
+(1) `mv_ml_daily_features_wide` is a TABLE in production, so the daily refresh refuses to run and
+exogenous features are not updated. OPEN: owner must approve `scripts/canonicalize_ml_feature_mv.py`.
+(2) 1-19 of 44 equities fail per day at about 30 s each (socket timeout). Fixed with 3 x 10 s tries.
+PR #5's 3 x 30 s version can overrun the 15-minute job limit; do not merge it as is.
+(3) NOAA ONI parser expected the wrong column order. Fixed; confirm on the first live run, since
+NOAA was not reachable from the review sandbox.
+**Gates:** pytest 681 passed + 1 PG skip (that file also run on PG 16: 20 passed), vitest 82,
+ruff/mypy/tsc/eslint/build clean.
+**Held back:** cycle-search floor in rows vs days (`sharp-hopper-ylgh8m`) changes forecasts and
+needs a backtest on real data; `/ai/chat` rate-limit key (`sharp-hopper-qlfwwa`) depends on
+whether web runs on Cloudflare or Cloud Run (`cf-connecting-ip` is spoofable on the latter).
+**Rules:** read the step logs, not the job colour. Check open branches before fixing anything.
+
 ## 2026-11-23 RESTATE-1-OFFLINE-GATE — RESTATE_1_OFFLINE_RELEASE_GATE_PASS
 Independent verifier PASS on `b2477a1a662c6258fd0ee15bf9d0f0f8fa8088fe` (base `fd05417`).
 One test pins API and ML to the complete latest revision using a date only in the older
