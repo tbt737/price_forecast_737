@@ -16,6 +16,7 @@ retried (``FETCH_ATTEMPTS``) then fail-soft per endpoint (skip, don't crash).
 from __future__ import annotations
 
 import json
+import logging
 import math
 import time
 import urllib.request
@@ -28,6 +29,8 @@ from etl.ingestion.config import VnStockSpec
 from etl.provenance import attach_provenance
 from etl.sources.base import BaseSource
 
+logger = logging.getLogger(__name__)
+
 #: fetch(url) -> raw response body (text)
 StockFetch = Callable[[str], str]
 #: sleep(seconds) — injectable so retry backoff is deterministic in tests
@@ -35,13 +38,17 @@ SleepFn = Callable[[float], None]
 
 #: Total tries of the same URL (1 initial + 2 retries) for empty bars / OSError.
 FETCH_ATTEMPTS = 3
+#: Socket timeout per try. The source intermittently hangs instead of answering, while a
+#: healthy reply takes under 2 s. All tries together stay near the former single 30 s wait:
+#: ~16 hung tickers x 3 x 30 s would overrun the ingest job's 15-minute limit.
+FETCH_TIMEOUT_SECONDS = 10
 #: Backoff after attempts 1 and 2 (length must be FETCH_ATTEMPTS - 1).
 FETCH_RETRY_BACKOFF_SECONDS: tuple[float, ...] = (0.4, 0.8)
 
 
 def _http_fetch(url: str) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - fixed https chart endpoints
+    with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT_SECONDS) as resp:  # noqa: S310 - fixed https chart endpoints
         return resp.read().decode("utf-8", errors="replace")
 
 
@@ -64,16 +71,20 @@ def _fetch_chart_rows(
     Parse errors (``JSONDecodeError``, ``ValueError``) are not retried — they
     propagate to the caller for the existing fail-soft skip.
     """
-    rows: list[dict[str, Any]] = []
+    reason = ""
     for attempt in range(FETCH_ATTEMPTS):
         try:
             rows = parser(fetch(url), scale)
-        except OSError:
+            reason = "empty response (no bars)"
+        except OSError as exc:  # includes HTTPError/URLError/timeouts
             rows = []
+            reason = f"{type(exc).__name__}: {exc}"
         if rows:
             return rows
         if attempt + 1 < FETCH_ATTEMPTS:
             sleep(FETCH_RETRY_BACKOFF_SECONDS[attempt])
+    # Without the reason a rate limit, a block and a dead ticker all look the same in the log.
+    logger.warning("no bars after %d attempts for %s: %s", FETCH_ATTEMPTS, url, reason)
     return []
 
 

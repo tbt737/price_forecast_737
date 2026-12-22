@@ -221,3 +221,22 @@ def test_sources_yaml_vn_stocks_section_loads() -> None:
         assert s.currency == "VND" and s.source_code == "ENTRADE"
         assert "{ts_from}" in s.url_template and "{ticker}" in s.url_template
     assert "ENTRADE" in cfg.source_codes
+
+
+def test_exhausted_retries_log_the_reason(caplog) -> None:
+    """The caller only sees "no usable bars"; the cause must be readable in the job log."""
+    def boom(url: str) -> str:
+        raise OSError("HTTP Error 429: Too Many Requests")
+
+    with caplog.at_level("WARNING", logger="etl.sources.market.vn_stocks"):
+        assert list(VnStockHistorySource([_spec()], date_from=1, date_to=2, fetch=boom).collect()) == []
+    assert len(caplog.records) == 1 and "429" in caplog.text and "after 3 attempts" in caplog.text
+
+
+def test_retry_budget_fits_the_ingest_job_time_limit() -> None:
+    """A hung ticker must not cost more than about one former 30 s wait: a third of the
+    basket hanging on the same day is normal, and the job is killed at 15 minutes."""
+    from etl.sources.market import vn_stocks as m
+
+    worst = m.FETCH_ATTEMPTS * m.FETCH_TIMEOUT_SECONDS + sum(m.FETCH_RETRY_BACKOFF_SECONDS)
+    assert worst <= 32
