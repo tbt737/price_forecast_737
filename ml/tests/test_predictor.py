@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from ml.forecast import MIN_HISTORY, select_candidate
+from ml.forecast import MIN_HISTORY, impute_exog, select_candidate
 from ml.predictor import CommodityPricePredictor, InsufficientHistoryError
 
 
@@ -170,3 +170,26 @@ def test_duplicate_exog_dates_do_not_crash_fit() -> None:
     exog = pd.DataFrame({"as_of_date": list(df["date"]) + [df["date"].iloc[5]], "f1": np.arange(321, dtype=float)})
     pred = CommodityPricePredictor(horizons=(30,), enable_gbm=False, enable_ou=False).fit(df, exog)
     assert pred.forecast()["available"] is True
+
+
+def test_infinite_exog_cell_is_treated_as_missing() -> None:
+    """One ``inf`` feature cell must behave like a missing one, not raise inside XGBoost."""
+    df = _synthetic_price_df(n=320)
+    exog = pd.DataFrame({"as_of_date": df["date"], "driver": np.linspace(0.0, 1.0, len(df))})
+    with_inf, with_nan = exog.copy(), exog.copy()
+    with_inf.loc[200, "driver"] = np.inf
+    with_nan.loc[200, "driver"] = np.nan
+
+    def run(frame: pd.DataFrame) -> dict:
+        return CommodityPricePredictor(horizons=(30,)).fit(df, frame, commodity_code="SYNTH").forecast()
+
+    got = run(with_inf)
+    assert got == run(with_nan)
+    assert "ridge_ar" in got["horizons"]["30"]["backtest"]["candidates"]
+
+
+def test_impute_exog_inf_fill_is_point_in_time() -> None:
+    """The masked cell is filled from the PAST value only, never a later one."""
+    days = [date(2024, 1, d) for d in range(1, 5)]
+    frame = pd.DataFrame({"driver": [1.0, -np.inf, np.inf, 9.0]}, index=days)
+    assert impute_exog(frame, days)["driver"].tolist() == [1.0, 1.0, 1.0, 9.0]

@@ -55,7 +55,10 @@ def impute_exog(df_view: Any, dates: list[date]) -> Any:
     imputed value at row ``t`` depends only on data at or before ``t``, so nothing leaks the
     future into an early walk-forward backtest fold (the bug this replaces used
     ``df.median()`` over the whole series)."""
-    df = df_view.sort_index().ffill()
+    # +/-inf (e.g. a ratio feature that divided by zero upstream) counts as MISSING: one such
+    # cell otherwise turns the ridge solve into NaN and makes XGBoost raise. Masking is
+    # per-cell, so the gap is filled from the last finite PAST value like any other.
+    df = df_view.sort_index().replace([np.inf, -np.inf], np.nan).ffill()
     df = df.reindex(dates, method="ffill")
     return df.fillna(0.0)
 
