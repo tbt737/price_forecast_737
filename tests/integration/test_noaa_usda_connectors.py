@@ -52,6 +52,22 @@ def test_parse_oni_lines_maps_season_end_dates() -> None:
     assert by_date[date(2025, 1, 1)] == 0.50  # NDJ 2024 ends Jan 2025
 
 
+def test_parse_oni_lines_reads_published_season_first_layout() -> None:
+    """oni.ascii.txt is ``SEAS YR TOTAL ANOM``. Reading it year-first matched no row, so
+    the daily job skipped event_risk on every run while staying green."""
+    published = """ SEAS  YR   TOTAL   ANOM
+  DJF 1950   24.72  -1.53
+  JFM 1950   25.17  -1.34
+  NDJ 1950   25.62  -0.80
+"""
+    rows = _parse_oni_lines(published.splitlines())
+    assert [(r["date"], r["value"]) for r in rows] == [
+        (date(1950, 2, 1), -1.53),
+        (date(1950, 3, 1), -1.34),
+        (date(1951, 1, 1), -0.80),  # NDJ 1950 ends in Jan 1951
+    ]
+
+
 def test_noaa_connector_builds_records_with_provenance() -> None:
     spec = EventRiskSpec("el_nino_la_nina", "climate", "manual", release_lag_days=10)
 
