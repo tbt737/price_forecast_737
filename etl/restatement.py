@@ -29,6 +29,8 @@ from __future__ import annotations
 
 import calendar
 import sys
+import time
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -138,6 +140,10 @@ def _max_abs_return_pct(closes: list[tuple[date, float]]) -> float:
     return worst
 
 
+#: Warning attached when a window fetch returns nothing — the only retryable failure.
+EMPTY_WINDOW = "window fetch yielded no usable bars"
+
+
 def reconcile_stock_history(
     session: Session,
     specs: list[VnStockSpec],
@@ -147,14 +153,58 @@ def reconcile_stock_history(
     history_days: int = 10,
     fetch: StockFetch | None = None,
     dry_run: bool = True,
+    clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
     """Reconcile every spec's stored series against the source (see module docstring).
 
     Returns a JSON-able report; per-instrument statuses:
       ``empty`` | ``no_anchor`` | ``fresh`` | ``appended``/``would_append`` |
       ``restated``/``would_restate`` | ``error`` (fail-closed; nothing persisted).
+
+    Instruments whose window fetch came back empty get ONE more attempt after the full
+    pass: the source fails in bursts, so an immediate retry would hit the same outage.
+    No retry starts once ``retry_budget_seconds`` has elapsed. A retried item carries
+    ``retried: True`` and its final status.
     """
     cfg = config or StockReconcileConfig()
+
+    def attempt(batch: list[VnStockSpec]) -> list[dict[str, Any]]:
+        return _reconcile_pass(
+            session, batch, today=today, cfg=cfg, history_days=history_days,
+            fetch=fetch, dry_run=dry_run,
+        )
+
+    items = attempt(specs)
+    started = clock()
+    for i, spec in enumerate(specs):
+        if EMPTY_WINDOW not in items[i]["warnings"]:
+            continue
+        if clock() - started >= cfg.retry_budget_seconds:
+            break
+        items[i] = {**attempt([spec])[0], "retried": True}
+
+    statuses: list[str] = [str(i.get("status")) for i in items]
+    return {
+        "mode": "dry_run" if dry_run else "write",
+        "instruments": items,
+        "totals": {s: statuses.count(s) for s in sorted(set(statuses))},
+        # no_anchor is a stall that would otherwise repeat silently forever — both it
+        # and error must turn the run red (the cron step is continue-on-error anyway).
+        "ok": not any(s in ("error", "no_anchor") for s in statuses),
+    }
+
+
+def _reconcile_pass(
+    session: Session,
+    specs: list[VnStockSpec],
+    *,
+    today: date,
+    cfg: StockReconcileConfig,
+    history_days: int,
+    fetch: StockFetch | None,
+    dry_run: bool,
+) -> list[dict[str, Any]]:
+    """One attempt per spec; returns one report item per spec, in order."""
     deep_from = date.fromisoformat(cfg.deep_from)
     resolver = ReferenceResolver(session)
     items: list[dict[str, Any]] = []
@@ -189,7 +239,7 @@ def reconcile_stock_history(
         }
         if not fetched:
             item["status"] = "error"
-            item["warnings"].append("window fetch yielded no usable bars")
+            item["warnings"].append(EMPTY_WINDOW)
             continue
 
         # Anchors: most recent stored dates the source also serves (today excluded —
@@ -297,12 +347,4 @@ def reconcile_stock_history(
             continue
         item["status"] = "appended"
 
-    statuses: list[str] = [str(i.get("status")) for i in items]
-    return {
-        "mode": "dry_run" if dry_run else "write",
-        "instruments": items,
-        "totals": {s: statuses.count(s) for s in sorted(set(statuses))},
-        # no_anchor is a stall that would otherwise repeat silently forever — both it
-        # and error must turn the run red (the cron step is continue-on-error anyway).
-        "ok": not any(s in ("error", "no_anchor") for s in statuses),
-    }
+    return items

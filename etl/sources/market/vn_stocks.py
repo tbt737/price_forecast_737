@@ -15,6 +15,7 @@ tests never touch the network; per-endpoint failures are fail-soft (skip, don't 
 from __future__ import annotations
 
 import json
+import logging
 import math
 from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta
@@ -24,6 +25,8 @@ from etl.contracts import FactFamily, NormalizedRecord
 from etl.ingestion.config import VnStockSpec
 from etl.provenance import attach_provenance
 from etl.sources.base import BaseSource
+
+logger = logging.getLogger(__name__)
 
 #: fetch(url) -> raw response body (text)
 StockFetch = Callable[[str], str]
@@ -109,8 +112,11 @@ class VnStockHistorySource(BaseSource):
                 # this endpoint like any other per-endpoint failure, not crash the run
                 url = spec.url_template.format(ts_from=self._from, ts_to=self._to, ticker=spec.ticker)
                 rows = parser(self._fetch(url), spec.scale)
-            except (OSError, ValueError, KeyError, IndexError, json.JSONDecodeError):
-                continue  # network/template/parse failure is fail-soft per endpoint
+            except (OSError, ValueError, KeyError, IndexError, json.JSONDecodeError) as exc:
+                # fail-soft per endpoint, but say why: a timeout, an HTTP block and a
+                # malformed body need different fixes and all look "empty" downstream
+                logger.warning("%s: fetch failed (%s: %s) — skipping", spec.ticker, type(exc).__name__, exc)
+                continue
             origin_base = spec.url_template.split("?", 1)[0]
             seen: set[date] = set()
             for row in rows:

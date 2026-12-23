@@ -402,6 +402,66 @@ def test_restated_rows_release_date_is_reconcile_day(session: Session) -> None:
     assert rel == {TODAY}
 
 
+# ── bounded second pass over empty windows ───────────────────────────────────
+def _flaky(source_state: dict[date, float], failures: int):
+    """Times out for the first ``failures`` calls, then serves normally."""
+    calls: list[str] = []
+    serve = _fetch_for(source_state)
+
+    def fetch(url: str) -> str:
+        calls.append(url)
+        if len(calls) <= failures:
+            raise TimeoutError("read timed out")
+        return serve(url)
+
+    return fetch, calls
+
+
+def test_transient_empty_window_is_retried_and_appended(
+    session: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    _seed_initial(session, BASIS_A)
+    grown = {**BASIS_A, date(2026, 7, 9): 118.0}
+    fetch, calls = _flaky(grown, failures=1)
+    report = reconcile_stock_history(session, [_spec()], today=TODAY, fetch=fetch, dry_run=False)
+    assert len(calls) == 2
+    assert report["ok"] is True and report["totals"] == {"appended": 1}
+    assert report["instruments"][0]["retried"] is True
+    assert _series(session) == grown
+    assert "TimeoutError" in caplog.text  # the cause is reported, not swallowed
+
+
+def test_persistent_empty_window_stays_red_after_one_retry(session: Session) -> None:
+    _seed_initial(session, BASIS_A)
+    before = _all_rows(session)
+    fetch, calls = _flaky(BASIS_A, failures=99)
+    report = reconcile_stock_history(session, [_spec()], today=TODAY, fetch=fetch, dry_run=False)
+    assert len(calls) == 2  # one retry, never a loop
+    assert report["ok"] is False and report["totals"] == {"error": 1}
+    assert _all_rows(session) == before
+
+
+def test_no_retry_starts_after_the_budget(session: Session) -> None:
+    _seed_initial(session, BASIS_A)
+    ticks = iter([0.0, 10.0, 200.0])  # started, before 1st retry, before 2nd retry
+    fetch, calls = _flaky(BASIS_A, failures=99)
+    report = reconcile_stock_history(
+        session, [_spec()] * 3, today=TODAY, fetch=fetch, dry_run=False, clock=lambda: next(ticks)
+    )
+    assert len(calls) == 3 + 1
+    assert [i.get("retried", False) for i in report["instruments"]] == [True, False, False]
+
+
+def test_zero_budget_disables_retry(session: Session) -> None:
+    _seed_initial(session, BASIS_A)
+    fetch, calls = _flaky(BASIS_A, failures=99)
+    reconcile_stock_history(
+        session, [_spec()], today=TODAY, fetch=fetch,
+        config=StockReconcileConfig(retry_budget_seconds=0),
+    )
+    assert len(calls) == 1
+
+
 # ── config plumbing ──────────────────────────────────────────────────────────
 def test_reconcile_config_loads_from_sources_yaml() -> None:
     cfg = load_ingestion_config()
@@ -410,3 +470,4 @@ def test_reconcile_config_loads_from_sources_yaml() -> None:
     assert rc.epsilon_pct == 0.5 and rc.anchor_days == 5
     assert rc.jump_alert_pct == 15.0 and rc.min_reload_coverage == 0.9
     assert rc.deep_from == "2000-01-01"
+    assert rc.retry_budget_seconds == 180.0

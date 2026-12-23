@@ -91,6 +91,7 @@ class StockReconcileConfig:
     jump_alert_pct: float = 15.0  # day-over-day |return| that only WARNS (HOSE band ±7%)
     deep_from: str = "2000-01-01"  # full-history refetch window start (ISO date)
     min_reload_coverage: float = 0.9  # reloaded series must cover ≥ this × stored dates
+    retry_budget_seconds: float = 180.0  # no second-pass retry STARTS after this (0 = off)
 
 
 @dataclass(frozen=True)
@@ -434,6 +435,7 @@ def load_ingestion_config(path: Path = CONFIG_PATH) -> IngestionConfig:
         jump_alert_pct=float(rc.get("jump_alert_pct", 15.0)),
         deep_from=str(rc.get("deep_from", "2000-01-01")),
         min_reload_coverage=float(rc.get("min_reload_coverage", 0.9)),
+        retry_budget_seconds=float(rc.get("retry_budget_seconds", 180.0)),
     )
 
     return IngestionConfig(

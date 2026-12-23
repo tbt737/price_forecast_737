@@ -180,6 +180,11 @@ vn_stocks:
     jump_alert_pct: 15
     deep_from: "2000-01-01"
     min_reload_coverage: 0.9
+    # The chart API drops out in bursts (~6 consecutive tickers, often 30s timeouts).
+    # Tickers whose window came back empty are retried ONCE after the full pass, when
+    # the burst has passed. No retry starts beyond this budget, so a dead source cannot
+    # use up the ingest job's time. 0 disables the retry.
+    retry_budget_seconds: 180
   url_template: "https://services.entrade.com.vn/chart-api/v2/ohlcs/stock?from={ts_from}&to={ts_to}&symbol={ticker}&resolution=1D"
   # Basket = VN30 effective 2026-02-02 (Jan-2026 HOSE review: VPL in, BCM out).
   # HOSE revises the basket semiannually (Jan/Jul, effective early Feb/Aug) —
