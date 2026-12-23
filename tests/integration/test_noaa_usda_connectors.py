@@ -18,10 +18,11 @@ from etl.sources.events.noaa_oni import NoaaOniSource, _parse_oni_lines
 from etl.sources.supply_demand.usda_psd import UsdaPsdSource
 from etl.sources.supply_demand.usda_psd_bulk import UsdaPsdBulkSource
 
-NOAA_SAMPLE = """ YEAR   SEAS   TOTAL   ANOM
- 2024   DJF    24.72   0.85
- 2024   JFM    25.10   1.12
- 2024   NDJ    24.50   0.50
+# Column order of the published oni.ascii.txt: season first, then year.
+NOAA_SAMPLE = """ SEAS  YR   TOTAL   ANOM
+ DJF 2024  24.72   0.85
+ JFM 2024  25.10   1.12
+ NDJ 2024  24.50   0.50
 """
 
 USDA_CSV_SAMPLE = """Commodity_Code,Country_Code,Market_Year,Month,Attribute_ID,Value,Unit_Description
@@ -50,6 +51,12 @@ def test_parse_oni_lines_maps_season_end_dates() -> None:
     assert by_date[date(2024, 2, 1)] == 0.85
     assert by_date[date(2024, 3, 1)] == 1.12
     assert by_date[date(2025, 1, 1)] == 0.50  # NDJ 2024 ends Jan 2025
+
+
+def test_parse_oni_lines_accepts_year_first_order() -> None:
+    assert _parse_oni_lines([" YEAR SEAS TOTAL ANOM", " 2024 DJF 24.72 0.85"]) == [
+        {"date": date(2024, 2, 1), "value": 0.85}
+    ]
 
 
 def test_noaa_connector_builds_records_with_provenance() -> None:

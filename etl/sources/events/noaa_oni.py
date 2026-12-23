@@ -23,7 +23,10 @@ logger = logging.getLogger(__name__)
 OniFetch = Callable[[], list[dict[str, Any]]]
 
 def _parse_oni_lines(lines: Iterable[str]) -> list[dict[str, Any]]:
-    """Parse NOAA ONI ASCII rows: ``Year SEAS Total_Mean Anom`` (e.g. ``1950 DJF 24.72 -1.53``)."""
+    """Parse NOAA ONI ASCII rows: ``SEAS YR TOTAL ANOM`` (e.g. ``DJF 1950 24.72 -1.53``).
+
+    The published file puts the season first; the year-first order is accepted too, since
+    a three-letter season and a year can never be confused with each other."""
     # Month to numerical mapping for the end of the 3-month season
     # e.g., DJF ends in February (2), JFM ends in March (3)
     seas_map = {
@@ -35,12 +38,12 @@ def _parse_oni_lines(lines: Iterable[str]) -> list[dict[str, Any]]:
         parts = line.split()
         if len(parts) < 4:
             continue
+        seas, year_text = (parts[0], parts[1]) if parts[0] in seas_map else (parts[1], parts[0])
         try:
-            year = int(parts[0])
+            year = int(year_text)
             anom = float(parts[3])
         except ValueError:
             continue
-        seas = parts[1]
         month = seas_map.get(seas)
         if not month:
             continue
