@@ -118,3 +118,24 @@ def test_ml_feature_refresh_step_present_and_non_blocking() -> None:
     assert step.get("continue-on-error") is True
     assert str(step.get("if")).strip() == "always()"
     assert "${{ secrets.DATABASE_URL }}" in (step.get("env", {}) or {}).get("DATABASE_URL", "")
+
+
+def test_non_blocking_failures_are_annotated() -> None:
+    steps = _steps()
+    assert _with_run(steps, "--sources vn_stocks")[0]["id"] == "vn_stocks"
+    assert _with_run(steps, "refresh_ml_features.py")[0]["id"] == "mv_refresh"
+    surface = _with_run(steps, "::warning")
+    assert len(surface) == 1
+    step = surface[0]
+    assert str(step.get("if")).strip() == "always()"
+    # `outcome` is the pre-continue-on-error result; `conclusion` would always be success.
+    assert set(step["env"].values()) == {
+        "${{ steps.vn_stocks.outcome }}", "${{ steps.mv_refresh.outcome }}",
+    }
+    assert "exit" not in step["run"]
+
+
+def test_slow_vn_stocks_cannot_starve_the_freshness_gate() -> None:
+    job = yaml.safe_load(_WF.read_text(encoding="utf-8"))["jobs"]["ingest"]
+    vn = _with_run(job["steps"], "--sources vn_stocks")[0]
+    assert vn["timeout-minutes"] + 5 <= job["timeout-minutes"]

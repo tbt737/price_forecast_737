@@ -19,7 +19,9 @@ concurrency:
 jobs:
   ingest:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Must exceed the VN30 step's own cap plus ~3 min for everything else, so a slow
+    # equity source can never get the job killed before the freshness gate runs.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -63,6 +65,8 @@ jobs:
       # needs DATABASE_URL), so it still self-heals after an unrelated failure — but it
       # must not fire on a cancelled run (owner decision 2026-07-11, observation 3).
       - name: Ingest VN30 equities (non-blocking, flag-gated)
+        id: vn_stocks
+        timeout-minutes: 15 # commits per instrument, so a cut-off run keeps its progress
         if: ${{ !cancelled() && vars.ENABLE_VN_STOCKS_INGEST == 'true' }}
         continue-on-error: true
         env:
@@ -92,11 +96,27 @@ jobs:
       # Non-blocking: a missing MV (pre-apply_views) or lock contention must not fail
       # the price feed — freshness gate below still enforces data advancement.
       - name: Refresh ML feature view (non-blocking)
+        id: mv_refresh
         if: always()
         continue-on-error: true
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python scripts/refresh_ml_features.py --write
+
+      # The non-blocking steps above leave the job green when they fail. Annotate the run
+      # so that is visible; this never fails the job (the freshness gate decides that).
+      - name: Surface non-blocking failures
+        if: always()
+        env:
+          VN_STOCKS_OUTCOME: ${{ steps.vn_stocks.outcome }}
+          MV_REFRESH_OUTCOME: ${{ steps.mv_refresh.outcome }}
+        run: |
+          if [ "$VN_STOCKS_OUTCOME" = "failure" ]; then
+            echo "::warning title=VN30 ingest incomplete::Some equities were not updated; see the VN30 step log."
+          fi
+          if [ "$MV_REFRESH_OUTCOME" = "failure" ]; then
+            echo "::warning title=ML features not refreshed::Forecasts are using old exogenous features; see docs/ml/feature_view_refresh_runbook.md."
+          fi
 
       # Freshness gate (read-only): the run is green ONLY if futures prices actually
       # advanced to the previous business day or later — a green run can no longer mean
