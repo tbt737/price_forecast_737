@@ -4,6 +4,14 @@
      What shipped (files + contract) · invariants touched · gate numbers · new rules.
      No logs, no transcripts. Prune entries that stop being true. -->
 
+## 2026-12-24 CONSOLIDATE-2 — branch `claude/sharp-hopper-uca04r`, NOT merged
+Fast-forward of CONSOLIDATE-1 plus: VN30 step cap (15 min) under a 25-min job so the freshness
+gate always runs; `manual_import` freshness group for the five CSV-only commodities (garlic,
+chilli, onion, peanuts, robusta); fully stale groups now annotate the run. Merge this branch only.
+**OPEN:** those five have no automated price feed, and the 2026-12-21 bulletin excluded all five as
+stale. Needs an owner decision on a source (e.g. an Agmarknet API key) or a fresh CSV import.
+**Gates:** pytest 684 passed + 1 PG skip, vitest 82, ruff/mypy/tsc/eslint/build clean.
+
 ## 2026-12-22 CONSOLIDATE-1 — branch `claude/sharp-hopper-92kn7d`, NOT merged
 Scheduled reviews had left ~95 unmerged branches re-fixing the same items. This branch
 collects the distinct fixes that still apply; supersede the older `sharp-hopper-*` ones with it.
