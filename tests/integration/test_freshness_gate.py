@@ -172,3 +172,25 @@ def test_monitored_commodities_are_real_profiles_listed_once() -> None:
     monitored = [code for g in load_freshness_groups() for code in g.commodities]
     assert not sorted(set(monitored) - known)
     assert len(monitored) == len(set(monitored))
+
+
+def test_fully_stale_noncritical_group_is_annotated_with_each_series(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The run stays green, so the annotation is the only visible sign the group is dead.
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    latest = {"GOLD": _LIVE, "CRUDE_OIL": _LIVE, "GOLD_VN": _DEAD}
+    assert _run_gate(monkeypatch, latest, []) == 0
+    out = capsys.readouterr().out
+    assert "::warning" in out
+    assert f"GOLD_VN {_DEAD}" in out and "SILVER_VN no rows" in out
+
+
+def test_csv_only_commodities_are_monitored() -> None:
+    # A price series fed only by manual CSV imports ages silently unless a group watches it.
+    import yaml
+
+    path = Path(__file__).resolve().parents[2] / "configs" / "ingestion" / "csv_imports.yaml"
+    specs = yaml.safe_load(path.read_text(encoding="utf-8"))["imports"].values()
+    monitored = {code for g in load_freshness_groups() for code in g.commodities}
+    assert not {s["commodity_code"] for s in specs} - monitored

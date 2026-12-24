@@ -158,6 +158,8 @@ def main(argv: list[str] | None = None) -> int:
                     should_fail = True
                 else:
                     warned = True
+                members = ", ".join(f"{code} {latest_by_code.get(code) or 'no rows'}" for code in g.commodities)
+                _annotate(f"{g.name}: whole group past {g.max_gap_days}d — latest per series: {members}")
                 continue
             # The group advanced, but individual members may still be frozen.
             stale = stale_members(g, latest_by_code, today)
