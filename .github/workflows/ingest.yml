@@ -19,7 +19,9 @@ concurrency:
 jobs:
   ingest:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Must exceed the VN30 step's own cap plus ~3 min for everything else, so a slow
+    # equity source can never get the job killed before the freshness gate runs.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -64,6 +66,7 @@ jobs:
       # must not fire on a cancelled run (owner decision 2026-07-11, observation 3).
       - name: Ingest VN30 equities (non-blocking, flag-gated)
         id: vn_stocks
+        timeout-minutes: 15 # commits per instrument, so a cut-off run keeps its progress
         if: ${{ !cancelled() && vars.ENABLE_VN_STOCKS_INGEST == 'true' }}
         continue-on-error: true
         env:

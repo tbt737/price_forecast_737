@@ -143,3 +143,9 @@ def test_partial_fail_is_surfaced_without_failing_the_job() -> None:
     # Critical futures step and freshness gate stay the only job-failing data gates.
     gate = _with_run(steps, "check_freshness.py")[0]
     assert gate.get("continue-on-error") is not True
+
+
+def test_slow_vn_stocks_cannot_starve_the_freshness_gate() -> None:
+    job = yaml.safe_load(_WF.read_text(encoding="utf-8"))["jobs"]["ingest"]
+    vn = _with_run(job["steps"], "--sources vn_stocks")[0]
+    assert vn["timeout-minutes"] + 5 <= job["timeout-minutes"]
