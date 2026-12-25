@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ml.forecast import load_price_series
+from ml.predictor import CommodityPricePredictor
 
 
 def _row(com, inst, d: date, value: float, revision: int) -> FactPriceDaily:
@@ -80,3 +81,37 @@ def test_api_and_ml_exclude_dates_only_in_older_revision(
     assert series is not None
     assert series["dates"] == [shared, latest_only]
     assert series["values"] == [85_850.0, 86_000.0]
+
+
+def test_forecast_currency_follows_price_rows_not_stale_dimension(
+    client: TestClient, seeded_session: Session
+) -> None:
+    """A dimension row left behind by an un-reloaded profile must not relabel the series:
+    /prices and the forecaster have to report the same unit for the same rows."""
+    commodity = seeded_session.execute(select(DimCommodity).filter_by(commodity_code="FPT_VN")).scalar_one()
+    instrument = seeded_session.execute(
+        select(DimMarketInstrument).filter_by(instrument_code="HOSE_FPT")
+    ).scalar_one()
+    instrument.currency = "STALE"
+    seeded_session.add(_row(commodity, instrument, date(2026, 7, 1), 100_000, 0))
+    seeded_session.commit()
+
+    series = load_price_series(seeded_session, "FPT_VN")
+    assert series is not None and series["currency"] == "VND"
+    assert client.get("/commodities/FPT_VN/prices?days=20000").json()["currency"] == "VND"
+    payload = CommodityPricePredictor().fit_from_session(seeded_session, "FPT_VN").forecast()
+    assert payload["currency"] == "VND"
+
+
+def test_forecast_currency_falls_back_to_instrument(seeded_session: Session) -> None:
+    commodity = seeded_session.execute(select(DimCommodity).filter_by(commodity_code="FPT_VN")).scalar_one()
+    instrument = seeded_session.execute(
+        select(DimMarketInstrument).filter_by(instrument_code="HOSE_FPT")
+    ).scalar_one()
+    row = _row(commodity, instrument, date(2026, 7, 1), 100_000, 0)
+    row.currency = None
+    seeded_session.add(row)
+    seeded_session.commit()
+
+    series = load_price_series(seeded_session, "FPT_VN")
+    assert series is not None and series["currency"] == instrument.currency == "VND"

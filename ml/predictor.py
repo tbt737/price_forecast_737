@@ -235,7 +235,7 @@ class CommodityPricePredictor:
         base: dict[str, Any] = {
             "commodity_code": commodity.commodity_code,
             "instrument_code": instrument.instrument_code if instrument else None,
-            "currency": instrument.currency if instrument else None,
+            "currency": loaded["currency"],
             "model": "ridge_ar",
         }
         dates, values = _clean_price_series(dates, values)
@@ -684,7 +684,9 @@ class CommodityPricePredictor:
             df_view[c] = pd.to_numeric(df_view[c], errors="coerce")
         nan_cols = df_view.columns[df_view.isna().all()].tolist()
         if nan_cols:
-            logger.warning("Dropping columns due to non-numeric garbage: %s", nan_cols)
+            logger.warning(
+                "Dropping exogenous columns with no numeric values (commodity_key=%s): %s", commodity_key, nan_cols
+            )
             df_view = df_view.drop(columns=nan_cols)
         df_view = impute_exog(df_view, dates)
         names = [str(c) for c in df_view.columns.tolist()]

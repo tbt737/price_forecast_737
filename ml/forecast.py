@@ -79,7 +79,7 @@ def load_price_series(session: Session, commodity_code: str) -> dict[str, Any] |
         .limit(1)
     ).scalar_one_or_none()
     if instrument_key is None:
-        return {"commodity": commodity, "instrument": None, "dates": [], "values": []}
+        return {"commodity": commodity, "instrument": None, "currency": None, "dates": [], "values": []}
 
     instrument = session.get(DimMarketInstrument, instrument_key)
     # Single-basis rule: an ADJUSTED source restates its whole history at corporate
@@ -94,7 +94,7 @@ def load_price_series(session: Session, commodity_code: str) -> dict[str, Any] |
         .scalar_subquery()
     )
     rows = session.execute(
-        select(FactPriceDaily.price_date, FactPriceDaily.value)
+        select(FactPriceDaily.price_date, FactPriceDaily.value, FactPriceDaily.currency)
         .where(
             FactPriceDaily.commodity_key == commodity.commodity_key,
             FactPriceDaily.market_instrument_key == instrument_key,
@@ -103,9 +103,14 @@ def load_price_series(session: Session, commodity_code: str) -> dict[str, Any] |
         )
         .order_by(FactPriceDaily.price_date)
     ).all()
+    # The unit comes from the price rows themselves (as in the /prices endpoint): the
+    # instrument dimension only changes on a profile reload, so it can keep an outdated
+    # label (e.g. cents for a dollar series) next to correctly ingested prices.
+    fact_currency = next((r.currency for r in reversed(rows) if r.currency), None)
     return {
         "commodity": commodity,
         "instrument": instrument,
+        "currency": fact_currency or (instrument.currency if instrument else None),
         "dates": [r.price_date for r in rows],
         "values": [float(r.value) for r in rows],
     }

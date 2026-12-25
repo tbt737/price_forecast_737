@@ -4,6 +4,14 @@
      What shipped (files + contract) · invariants touched · gate numbers · new rules.
      No logs, no transcripts. Prune entries that stop being true. -->
 
+## 2026-12-25 CURRENCY-1 — branch `claude/sharp-hopper-1tp1vk`, NOT merged
+Fast-forward of CONSOLIDATE-2 plus one fix; merge this branch only. The 2026-12-21 bulletin showed
+copper as "5.50 USc" (it is USD/lb): the forecaster took the unit from `dim_market_instrument`,
+which only changes on `make db-load`, while `/prices` reads it from the fact rows. Forecasts now
+use the fact rows too, falling back to the dimension. **OPEN:** the 2026-12-24 run still shows the
+feature-table refusal, 12 of 44 equity errors and the NOAA parse failure listed below.
+**Gates:** pytest 686 passed + 1 PG skip, vitest 82, ruff/mypy/tsc/eslint/build clean.
+
 ## 2026-12-24 CONSOLIDATE-2 — branch `claude/sharp-hopper-uca04r`, NOT merged
 Fast-forward of CONSOLIDATE-1 plus: VN30 step cap (15 min) under a 25-min job so the freshness
 gate always runs; `manual_import` freshness group for the five CSV-only commodities (garlic,
