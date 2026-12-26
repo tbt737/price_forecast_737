@@ -6,6 +6,9 @@
 prices:
   source_code: yahoo # must exist in dim_data_source (seeded by seed_ingestion_sources)
   release_lag_days: 1 # close is treated as available the next day (point-in-time safe)
+  # A bar is stored only once its session has closed (exchange-local time). The feed also
+  # serves the still-trading bar, and stored prices are never overwritten.
+  session_close: { timezone: "America/New_York", time: "17:00" }
   # instrument_code must exist in dim_market_instrument; ticker is the Yahoo Finance symbol.
   instruments:
     - { commodity_code: GOLD, instrument_code: COMEX_GC, ticker: "GC=F", currency: USD }
@@ -38,6 +41,7 @@ weather:
 macro:
   source_code: yahoo # Yahoo FX series; written to fact_macro_daily (shared, no commodity)
   release_lag_days: 1
+  session_close: { timezone: "America/New_York", time: "17:00" } # same rule as prices
   # indicator_code is free-text on fact_macro_daily. FX/dollar drivers referenced by
   # profiles' macro_drivers (usd_inr, usd_cny). Collected for the Drivers view; NOT a
   # forecast feature — backtests show FX gives no robust accuracy gain on these series.
