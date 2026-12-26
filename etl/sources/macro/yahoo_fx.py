@@ -10,13 +10,14 @@ Drivers view — backtests show FX is not a robust forecast feature.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from etl.contracts import FactFamily, NormalizedRecord
 from etl.ingestion.config import MacroSpec
 from etl.provenance import attach_provenance
 from etl.sources.base import BaseSource
+from etl.sources.settlement import SessionClose
 
 #: fetch(ticker, period) -> [{"date": date, "close": float}, ...]
 MacroFetch = Callable[[str, str], list[dict[str, Any]]]
@@ -38,17 +39,30 @@ def _yfinance_fetch(ticker: str, period: str) -> list[dict[str, Any]]:
 class MacroFxSource(BaseSource):
     family = FactFamily.macro_daily
 
-    def __init__(self, specs: list[MacroSpec], *, period: str = "5d", fetch: MacroFetch | None = None) -> None:
+    def __init__(
+        self,
+        specs: list[MacroSpec],
+        *,
+        period: str = "5d",
+        fetch: MacroFetch | None = None,
+        session_close: SessionClose | None = None,
+        now: datetime | None = None,
+    ) -> None:
         self._specs = specs
         self._period = period
         self._fetch = fetch or _yfinance_fetch
+        self._session_close = session_close  # None => keep every bar the feed serves
+        self._now = now
         self.source_code = specs[0].source_code if specs else "yahoo"
 
     def collect(self) -> Iterable[NormalizedRecord]:
         records: list[NormalizedRecord] = []
+        now = self._now or datetime.now(UTC)
         for spec in self._specs:
             for row in self._fetch(spec.ticker, self._period):
                 obs: date = row["date"]
+                if self._session_close is not None and not self._session_close.is_settled(obs, now):
+                    continue  # session still trading: storing it would freeze a partial close
                 payload = {
                     "indicator_code": spec.indicator_code,
                     "data_source_code": spec.source_code,

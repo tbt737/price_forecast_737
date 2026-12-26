@@ -49,7 +49,7 @@ def build_connectors(
 ) -> list[BaseSource]:
     connectors: list[BaseSource] = []
     if which in ("prices", "all") and config.prices:
-        connectors.append(YahooPriceSource(config.prices, period=period))
+        connectors.append(YahooPriceSource(config.prices, period=period, session_close=config.prices_session_close))
     if which in ("vn_prices", "all") and config.vn_prices:
         connectors.append(VnDomesticPriceSource(config.vn_prices, today=today))
     # Historical VN source runs ONLY when explicitly requested (never in the daily "all"
@@ -73,7 +73,7 @@ def build_connectors(
         start = end - timedelta(days=weather_days)
         connectors.append(NasaPowerSource(config.weather, start=start, end=end))
     if which in ("macro", "all") and config.macro:
-        connectors.append(MacroFxSource(config.macro, period=period))
+        connectors.append(MacroFxSource(config.macro, period=period, session_close=config.macro_session_close))
     if which in ("events", "all") and config.events:
         connectors.append(NoaaOniSource(config.events))
     # 🔒 PSD supply_demand is GATED OFF BY DEFAULT (PSD_PUSH_ACTIVATION_PREFLIGHT):

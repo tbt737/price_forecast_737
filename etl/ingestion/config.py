@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import time
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 from etl.ingestion.validate_psd import validate_supply_demand_config
+from etl.sources.settlement import SessionClose
 
 CONFIG_PATH = Path(__file__).resolve().parents[2] / "configs" / "ingestion" / "sources.yaml"
 CSV_IMPORTS_PATH = Path(__file__).resolve().parents[2] / "configs" / "ingestion" / "csv_imports.yaml"
@@ -180,6 +182,8 @@ class IngestionConfig:
     vn_history: list[VnHistorySpec]
     vn_stocks: list[VnStockSpec]
     vn_stocks_reconcile: StockReconcileConfig = StockReconcileConfig()
+    prices_session_close: SessionClose | None = None
+    macro_session_close: SessionClose | None = None
 
     @property
     def source_codes(self) -> set[str]:
@@ -294,6 +298,14 @@ def load_csv_imports(path: Path = CSV_IMPORTS_PATH) -> dict[str, CsvImportSpec]:
             market_filter=c.get("market_filter"),
         )
     return out
+
+
+def _session_close(section: dict[str, Any]) -> SessionClose | None:
+    """Optional ``session_close`` block; absent means the feed's bars are not filtered."""
+    raw = section.get("session_close")
+    if not raw:
+        return None
+    return SessionClose(timezone=raw["timezone"], close_time=time.fromisoformat(raw["time"]))
 
 
 def load_ingestion_config(path: Path = CONFIG_PATH) -> IngestionConfig:
@@ -440,6 +452,7 @@ def load_ingestion_config(path: Path = CONFIG_PATH) -> IngestionConfig:
         prices=prices, weather=weather, macro=macro, events=events,
         supply_demand=supply_demand, vn_prices=vn_prices, vn_history=vn_history,
         vn_stocks=vn_stocks, vn_stocks_reconcile=vn_stocks_reconcile,
+        prices_session_close=_session_close(p), macro_session_close=_session_close(mc),
     )
 
 
