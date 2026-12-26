@@ -23,7 +23,10 @@ logger = logging.getLogger(__name__)
 OniFetch = Callable[[], list[dict[str, Any]]]
 
 def _parse_oni_lines(lines: Iterable[str]) -> list[dict[str, Any]]:
-    """Parse NOAA ONI ASCII rows: ``Year SEAS Total_Mean Anom`` (e.g. ``1950 DJF 24.72 -1.53``)."""
+    """Parse NOAA ONI ASCII rows: ``SEAS YR TOTAL ANOM`` (e.g. ``DJF 1950 24.72 -1.53``).
+
+    The season and year columns are accepted in either order.
+    """
     # Month to numerical mapping for the end of the 3-month season
     # e.g., DJF ends in February (2), JFM ends in March (3)
     seas_map = {
@@ -35,12 +38,12 @@ def _parse_oni_lines(lines: Iterable[str]) -> list[dict[str, Any]]:
         parts = line.split()
         if len(parts) < 4:
             continue
+        seas, year_token = (parts[0], parts[1]) if parts[0] in seas_map else (parts[1], parts[0])
         try:
-            year = int(parts[0])
+            year = int(year_token)
             anom = float(parts[3])
         except ValueError:
             continue
-        seas = parts[1]
         month = seas_map.get(seas)
         if not month:
             continue
@@ -60,7 +63,7 @@ def _noaa_oni_fetch() -> list[dict[str, Any]]:
         lines = response.read().decode("utf-8").splitlines()
     rows = _parse_oni_lines(lines)
     if not rows:
-        raise RuntimeError("NOAA ONI response contained no parseable rows")
+        raise RuntimeError(f"NOAA ONI response contained no parseable rows (first lines: {lines[:2]!r:.200})")
     return rows
 
 class NoaaOniSource(BaseSource):

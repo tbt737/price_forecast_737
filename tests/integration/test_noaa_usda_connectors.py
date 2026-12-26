@@ -52,6 +52,15 @@ def test_parse_oni_lines_maps_season_end_dates() -> None:
     assert by_date[date(2025, 1, 1)] == 0.50  # NDJ 2024 ends Jan 2025
 
 
+def test_parse_oni_lines_accepts_season_first_layout() -> None:
+    """Season-first rows (``DJF 1950 ...``) must parse exactly like year-first ones."""
+    season_first = [" SEAS  YR   TOTAL   ANOM", " DJF 2024   24.72   0.85", " NDJ 2024   24.50   0.50"]
+    assert _parse_oni_lines(season_first) == [
+        {"date": date(2024, 2, 1), "value": 0.85},
+        {"date": date(2025, 1, 1), "value": 0.50},
+    ]
+
+
 def test_noaa_connector_builds_records_with_provenance() -> None:
     spec = EventRiskSpec("el_nino_la_nina", "climate", "manual", release_lag_days=10)
 
