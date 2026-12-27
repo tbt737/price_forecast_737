@@ -194,3 +194,14 @@ def test_csv_only_commodities_are_monitored() -> None:
     specs = yaml.safe_load(path.read_text(encoding="utf-8"))["imports"].values()
     monitored = {code for g in load_freshness_groups() for code in g.commodities}
     assert not {s["commodity_code"] for s in specs} - monitored
+
+
+def test_settled_bars_after_a_long_weekend_do_not_fail_the_critical_gate() -> None:
+    """The settled-bar guard withholds the live bar, so the gate must accept the last real
+    close after a holiday weekend, while a feed frozen one day longer still fails."""
+    fut = next(g for g in load_freshness_groups() if g.name == "futures")
+    # Christmas on Friday: Monday's early-UTC run has only Thursday's close.
+    assert classify(fut, date(2026, 12, 24), date(2026, 12, 28), strict=False) == "ok"
+    # Monday holiday: Tuesday's early-UTC run has only Friday's close.
+    assert classify(fut, date(2027, 1, 15), date(2027, 1, 19), strict=False) == "ok"
+    assert classify(fut, date(2026, 12, 24), date(2026, 12, 29), strict=False) == "fail"
