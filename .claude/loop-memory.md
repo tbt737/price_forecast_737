@@ -4,6 +4,18 @@
      What shipped (files + contract) · invariants touched · gate numbers · new rules.
      No logs, no transcripts. Prune entries that stop being true. -->
 
+## 2026-12-27 SETTLED-1 — branch `claude/sharp-hopper-5ekuw8`, NOT merged
+Fast-forward of CURRENCY-1 plus the settled-bar guard from `sharp-hopper-qc6dlc`; merge this branch
+only. The guard withholds a bar until its session closes, so the critical `futures` freshness limit
+moves 3 -> 4 days: without that, the first run after any long weekend would fail falsely.
+**Production findings:** the ingest log of 2026-12-14 09:55 UTC already held a 2026-12-14 futures
+"close", and 2026-12-21 01:00 UTC held one dated Sunday 2026-12-20. Stored prices are insert-only,
+so those partial closes remain. **OPEN:** owner decision on repairing them; feature-table refusal,
+NOAA parse failure and 5-18 of 44 equity errors per day continue until this branch is merged (the
+feature table also needs the approved canonicalize step).
+**Gates:** pytest 699 passed, 0 skipped (PG 16 variant included), vitest 82, ruff/mypy/tsc/eslint/build clean.
+**Rule:** a guard that withholds data must be checked against every freshness limit downstream.
+
 ## 2026-12-25 CURRENCY-1 — branch `claude/sharp-hopper-1tp1vk`, NOT merged
 Fast-forward of CONSOLIDATE-2 plus one fix; merge this branch only. The 2026-12-21 bulletin showed
 copper as "5.50 USc" (it is USD/lb): the forecaster took the unit from `dim_market_instrument`,
