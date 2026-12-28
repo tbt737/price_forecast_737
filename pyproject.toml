@@ -35,7 +35,10 @@ dev = [
 [tool.pytest.ini_options]
 pythonpath = ["apps/api", "."]
 testpaths = ["tests/quality", "tests/integration", "apps/api/tests", "ml/tests"]
-addopts = "-ra"
+addopts = "-ra --strict-markers"
+markers = [
+    "integration: exercises several layers together (offline; no network, no real DB)",
+]
 
 [tool.ruff]
 line-length = 120
