@@ -7,6 +7,7 @@ Fetches ONI values which indicate El Nino / La Nina events.
 from __future__ import annotations
 
 import logging
+import math
 import urllib.request
 from collections.abc import Callable, Iterable
 from datetime import date, timedelta
@@ -23,7 +24,13 @@ logger = logging.getLogger(__name__)
 OniFetch = Callable[[], list[dict[str, Any]]]
 
 def _parse_oni_lines(lines: Iterable[str]) -> list[dict[str, Any]]:
-    """Parse NOAA ONI ASCII rows: ``Year SEAS Total_Mean Anom`` (e.g. ``1950 DJF 24.72 -1.53``)."""
+    """Parse NOAA ONI ASCII rows into season-end-month anomalies.
+
+    Both column orders are accepted — ``SEAS YR TOTAL ANOM`` (``DJF 1950 24.72 -1.53``) and
+    ``YR SEAS TOTAL ANOM`` (``1950 DJF 24.72 -1.53``) — by detecting which of the first two
+    tokens is the season. A parser tied to one order returns nothing for the other, and the
+    connector's fail-soft would then skip event_risk on every run without failing.
+    """
     # Month to numerical mapping for the end of the 3-month season
     # e.g., DJF ends in February (2), JFM ends in March (3)
     seas_map = {
@@ -35,15 +42,20 @@ def _parse_oni_lines(lines: Iterable[str]) -> list[dict[str, Any]]:
         parts = line.split()
         if len(parts) < 4:
             continue
+        if parts[0] in seas_map:
+            seas, year_token = parts[0], parts[1]
+        elif parts[1] in seas_map:
+            seas, year_token = parts[1], parts[0]
+        else:
+            continue  # header or unrelated line
         try:
-            year = int(parts[0])
+            year = int(year_token)
             anom = float(parts[3])
         except ValueError:
             continue
-        seas = parts[1]
-        month = seas_map.get(seas)
-        if not month:
+        if not math.isfinite(anom):
             continue
+        month = seas_map[seas]
         # If season is NDJ, the year of the end month (Jan) is year + 1
         if seas == "NDJ":
             year += 1
