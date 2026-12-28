@@ -77,6 +77,34 @@ def test_find_best_model_prefers_lower_mape(tmp_path: Path) -> None:
     assert best.model_code == "model_b"
 
 
+def test_find_best_model_ignores_prefix_sharing_commodity(tmp_path: Path) -> None:
+    """``gold_*.json`` also globs ``gold_vn_<model>.json``. GOLD must never be served
+    GOLD_VN's model, even when the other commodity's model scores better."""
+    own = BacktestResult(horizon=5, folds=4, model_mape=2.0, model_rmse=1.0, naive_mape=4.0)
+    other = BacktestResult(horizon=5, folds=4, model_mape=1.0, model_rmse=1.0, naive_mape=4.0)
+    for code, backtest in (("GOLD", own), ("GOLD_VN", other)):
+        register_model(
+            code,
+            "ridge",
+            "sklearn",
+            "weekly",
+            ["target_price"],
+            {},
+            backtest,
+            registry_dir=tmp_path,
+            allow_write=True,
+            trained_at="2026-06-01T12:00:00Z",
+        )
+
+    best = find_best_model("GOLD", registry_dir=tmp_path)
+    assert best is not None
+    assert best.commodity_code == "GOLD"
+    assert best.backtest.model_mape == 2.0
+
+    (tmp_path / "gold_ridge.json").unlink()
+    assert find_best_model("GOLD", registry_dir=tmp_path) is None
+
+
 def test_default_registry_dir_is_not_created_on_import() -> None:
     # REGISTRY_DIR may exist from prior local runs; import must not force-create it.
     import ml.registry.core as core
