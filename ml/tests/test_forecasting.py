@@ -233,3 +233,17 @@ def test_walk_forward_ar_with_exog_produces_finite_folds() -> None:
     bt = walk_forward_ar(dates, values, horizon=20, min_train=200, exog_features=exog)
     assert bt.folds > 0
     assert np.isfinite(bt.model_mape) and np.isfinite(bt.naive_mape)
+
+
+def test_propose_cycles_keeps_the_dominant_fft_peak() -> None:
+    """The strongest spectral bin must be a candidate. A slice that skipped the first
+    entry of the power-sorted order (meant to skip DC) dropped the dominant cycle and
+    returned a leakage neighbour instead."""
+    rng = np.random.default_rng(4)
+    m = 1500
+    t = np.arange(m)
+    logy = 0.15 * np.sin(2 * np.pi * t / 252.0) + np.cumsum(rng.normal(0.0, 0.02, m))
+
+    periods = propose_cycles(logy, rows_per_year=252.0, n=4)
+
+    assert any(abs(p - 252.0) <= 0.05 * 252.0 for p in periods), periods

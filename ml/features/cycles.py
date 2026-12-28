@@ -48,7 +48,7 @@ def propose_cycles(
     power = np.abs(np.fft.rfft(detrended * np.hanning(m))) ** 2
     freq = np.fft.rfftfreq(m, d=1.0)
     fmax = float(power[1:].max()) if m > 2 else 1.0
-    for i in np.argsort(power)[::-1][1:60]:
+    for i in np.argsort(power)[::-1][:60]:  # strongest 60 bins; DC is skipped below
         if freq[i] <= 0:
             continue
         period = 1.0 / float(freq[i])
