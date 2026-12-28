@@ -53,6 +53,24 @@ def test_dependency_passes_on_correct_key(monkeypatch: pytest.MonkeyPatch) -> No
     assert require_internal_key(x_internal_key="secret-123") is None
 
 
+@pytest.mark.parametrize("header", ["k\xe9", "sécret-123", "密钥"])
+def test_dependency_401_on_non_ascii_header(monkeypatch: pytest.MonkeyPatch, header: str) -> None:
+    # hmac.compare_digest raises TypeError on non-ASCII str; a junk header must still be
+    # a clean 401, never an unauthenticated 500.
+    _set_key(monkeypatch, "secret-123")
+    with pytest.raises(HTTPException) as exc:
+        require_internal_key(x_internal_key=header)
+    assert exc.value.status_code == 401
+
+
+def test_dependency_supports_non_ascii_configured_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    _set_key(monkeypatch, "sécret-123")
+    assert require_internal_key(x_internal_key="sécret-123") is None
+    with pytest.raises(HTTPException) as exc:
+        require_internal_key(x_internal_key="secret-123")
+    assert exc.value.status_code == 401
+
+
 # ── integration: the /forecast route ─────────────────────────────────────────
 def test_forecast_503_when_key_unset(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     # Misconfigured server ⇒ 503 and compute never runs (the dependency short-circuits
