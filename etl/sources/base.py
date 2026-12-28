@@ -9,11 +9,59 @@ WITHOUT touching any database.
 from __future__ import annotations
 
 import abc
-from collections.abc import Iterable
+import logging
+from collections.abc import Callable, Iterable, Sequence
+from typing import TypeVar
 
 from etl.contracts import FactFamily, NormalizedRecord
 from etl.mapping import DryRunReport, dry_run
 from etl.provenance import ConnectorGateReport, gate_records
+
+logger = logging.getLogger(__name__)
+
+S = TypeVar("S")
+R = TypeVar("R")
+
+
+def fetch_per_spec(
+    specs: Sequence[S],
+    fetch_one: Callable[[S], R],
+    *,
+    source: str,
+    describe: Callable[[S], str],
+) -> list[tuple[S, R]]:
+    """Fetch every spec independently so one bad ticker/location cannot discard the rest.
+
+    A connector that loops over many specs used to lose the whole run when a single
+    upstream call raised (e.g. one rate-limited ticker out of ten). Here a failing spec is
+    logged at WARNING and skipped; the others are still returned.
+
+    A total outage stays loud: if *every* spec fails, the last error is re-raised so the
+    run fails exactly as before instead of reporting an empty, green ingest. ``Exception``
+    is caught deliberately — third-party clients raise their own hierarchies — and nothing
+    is hidden, because each failure is logged and an all-failed run still raises.
+    """
+    results: list[tuple[S, R]] = []
+    last_error: Exception | None = None
+    failed = 0
+    for spec in specs:
+        try:
+            results.append((spec, fetch_one(spec)))
+        except Exception as exc:  # noqa: BLE001 - see docstring
+            failed += 1
+            last_error = exc
+            logger.warning(
+                "%s fetch failed for %s (%s: %s) — skipping it this run",
+                source,
+                describe(spec),
+                type(exc).__name__,
+                exc,
+            )
+    if last_error is not None:
+        if not results:
+            raise last_error
+        logger.warning("%s: %d of %d specs failed and were skipped this run", source, failed, len(specs))
+    return results
 
 
 class BaseSource(abc.ABC):
