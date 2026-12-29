@@ -35,10 +35,12 @@ def list_models() -> list[dict[str, Any]]:
     models: list[dict[str, Any]] = []
     for path in REGISTRY_DIR.glob("*.json"):
         try:
-            models.append(json.loads(path.read_text("utf-8")))
+            entry = json.loads(path.read_text("utf-8"))
         except (OSError, ValueError):
             continue  # skip unreadable/malformed registry files
-    models.sort(key=lambda x: x.get("trained_at", ""), reverse=True)
+        if isinstance(entry, dict):  # a non-object file is malformed too — skip, never 500
+            models.append(entry)
+    models.sort(key=lambda x: str(x.get("trained_at") or ""), reverse=True)
     return models
 
 
@@ -57,7 +59,7 @@ def get_best_model(commodity_code: str) -> dict[str, Any]:
 
     try:
         best = find_best_model(code)
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         best = None  # unreadable / malformed registry file ⇒ fail safe, no 500/leak
     if best is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=f"No registered model found for '{code}'")

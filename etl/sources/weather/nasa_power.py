@@ -14,7 +14,7 @@ from datetime import date, timedelta
 from etl.contracts import FactFamily, NormalizedRecord
 from etl.ingestion.config import WeatherSpec
 from etl.provenance import attach_provenance
-from etl.sources.base import BaseSource
+from etl.sources.base import BaseSource, fetch_per_spec
 
 NASA_FILL = -999.0
 NASA_URL = "https://power.larc.nasa.gov/api/temporal/daily/point"
@@ -45,7 +45,7 @@ def _nasa_power_fetch(
     for api_param, series in parameter.items():
         day_values: dict[date, float] = {}
         for key, value in series.items():
-            if value == NASA_FILL:  # missing data sentinel
+            if value is None or value == NASA_FILL:  # null / missing data sentinel
                 continue
             day_values[date(int(key[:4]), int(key[4:6]), int(key[6:8]))] = float(value)
         out[api_param] = day_values
@@ -66,8 +66,13 @@ class NasaPowerSource(BaseSource):
 
     def collect(self) -> Iterable[NormalizedRecord]:
         records: list[NormalizedRecord] = []
-        for spec in self._specs:
-            data = self._fetch(spec.latitude, spec.longitude, self._start, self._end, list(spec.parameters))
+        fetched = fetch_per_spec(
+            self._specs,
+            lambda s: self._fetch(s.latitude, s.longitude, self._start, self._end, list(s.parameters)),
+            source="NASA POWER",
+            describe=lambda s: f"{s.commodity_code}/{s.region_code}",
+        )
+        for spec, data in fetched:
             for api_param, series in data.items():
                 metric = spec.parameters.get(api_param, api_param.lower())
                 for obs, value in series.items():

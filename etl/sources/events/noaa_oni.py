@@ -7,6 +7,7 @@ Fetches ONI values which indicate El Nino / La Nina events.
 from __future__ import annotations
 
 import logging
+import math
 import urllib.request
 from collections.abc import Callable, Iterable
 from datetime import date, timedelta
@@ -23,10 +24,12 @@ logger = logging.getLogger(__name__)
 OniFetch = Callable[[], list[dict[str, Any]]]
 
 def _parse_oni_lines(lines: Iterable[str]) -> list[dict[str, Any]]:
-    """Parse NOAA ONI ASCII rows: ``SEAS YR TOTAL ANOM`` (e.g. ``DJF 1950 24.72 -1.53``).
+    """Parse NOAA ONI ASCII rows into season-end-month anomalies.
 
-    The published file puts the season first. The first two columns are told apart by
-    content, so the year-first layout is accepted too; anything else is skipped.
+    Both column orders are accepted — ``SEAS YR TOTAL ANOM`` (``DJF 1950 24.72 -1.53``) and
+    ``YR SEAS TOTAL ANOM`` (``1950 DJF 24.72 -1.53``) — by detecting which of the first two
+    tokens is the season. A parser tied to one order returns nothing for the other, and the
+    connector's fail-soft would then skip event_risk on every run without failing.
     """
     # Month to numerical mapping for the end of the 3-month season
     # e.g., DJF ends in February (2), JFM ends in March (3)
@@ -39,15 +42,20 @@ def _parse_oni_lines(lines: Iterable[str]) -> list[dict[str, Any]]:
         parts = line.split()
         if len(parts) < 4:
             continue
-        seas, year_text = (parts[0], parts[1]) if parts[0] in seas_map else (parts[1], parts[0])
-        month = seas_map.get(seas)
-        if not month:
-            continue
+        if parts[0] in seas_map:
+            seas, year_token = parts[0], parts[1]
+        elif parts[1] in seas_map:
+            seas, year_token = parts[1], parts[0]
+        else:
+            continue  # header or unrelated line
         try:
-            year = int(year_text)
+            year = int(year_token)
             anom = float(parts[3])
         except ValueError:
             continue
+        if not math.isfinite(anom):
+            continue
+        month = seas_map[seas]
         # If season is NDJ, the year of the end month (Jan) is year + 1
         if seas == "NDJ":
             year += 1

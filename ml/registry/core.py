@@ -146,6 +146,10 @@ def find_best_model(commodity_code: str, *, registry_dir: Path | None = None) ->
     for path in resolved_dir.glob(f"{commodity_code.lower()}_*.json"):
         data = json.loads(path.read_text(encoding="utf-8"))
         meta = ModelMetadata.from_dict(data)
+        # The filename glob is prefix-based, so "gold_*" also matches "gold_vn_<model>".
+        # Never hand one commodity another commodity's model: match on the recorded code.
+        if meta.commodity_code.upper() != commodity_code.upper():
+            continue
         if meta.backtest.beats_naive and (best is None or meta.backtest.model_mape < best.backtest.model_mape):
             best = meta
 

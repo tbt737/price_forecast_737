@@ -16,7 +16,8 @@ from typing import Any
 from etl.contracts import FactFamily, NormalizedRecord
 from etl.ingestion.config import MacroSpec
 from etl.provenance import attach_provenance
-from etl.sources.base import BaseSource
+from etl.sources.base import BaseSource, fetch_per_spec
+from etl.sources.market.yahoo import rows_from_history
 from etl.sources.settlement import SessionClose
 
 #: fetch(ticker, period) -> [{"date": date, "close": float}, ...]
@@ -26,14 +27,7 @@ MacroFetch = Callable[[str, str], list[dict[str, Any]]]
 def _yfinance_fetch(ticker: str, period: str) -> list[dict[str, Any]]:
     import yfinance as yf
 
-    frame = yf.Ticker(ticker).history(period=period, auto_adjust=False)
-    rows: list[dict[str, Any]] = []
-    for index, row in frame.iterrows():
-        close = row.get("Close")
-        if close is None or close != close:  # skip NaN
-            continue
-        rows.append({"date": index.date(), "close": round(float(close), 6)})
-    return rows
+    return rows_from_history(yf.Ticker(ticker).history(period=period, auto_adjust=False))
 
 
 class MacroFxSource(BaseSource):
@@ -58,8 +52,14 @@ class MacroFxSource(BaseSource):
     def collect(self) -> Iterable[NormalizedRecord]:
         records: list[NormalizedRecord] = []
         now = self._now or datetime.now(UTC)
-        for spec in self._specs:
-            for row in self._fetch(spec.ticker, self._period):
+        fetched = fetch_per_spec(
+            self._specs,
+            lambda s: self._fetch(s.ticker, self._period),
+            source="Yahoo macro",
+            describe=lambda s: s.ticker,
+        )
+        for spec, rows in fetched:
+            for row in rows:
                 obs: date = row["date"]
                 if self._session_close is not None and not self._session_close.is_settled(obs, now):
                     continue  # session still trading: storing it would freeze a partial close

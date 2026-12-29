@@ -35,5 +35,7 @@ def require_internal_key(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Internal API key is not configured",
         )
-    if not x_internal_key or not hmac.compare_digest(x_internal_key, key):
+    # Compare bytes: hmac.compare_digest raises TypeError on non-ASCII *str*, which would
+    # turn a junk header (or a non-ASCII configured key) into an unauthenticated 500.
+    if not x_internal_key or not hmac.compare_digest(x_internal_key.encode("utf-8"), key.encode("utf-8")):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
