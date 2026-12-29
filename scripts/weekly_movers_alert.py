@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import smtplib
 import sys
@@ -40,6 +41,8 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
 import yaml  # noqa: E402
+
+logger = logging.getLogger(__name__)
 
 CONFIG_PATH = REPO_ROOT / "configs" / "alerts" / "weekly_movers.yaml"
 
@@ -496,14 +499,17 @@ def collect_movers(session: Any, cfg: AlertConfig, *, limit: int | None = None) 
             # được" must NEVER be sent. Abort loudly instead (red run).
             raise
         except Exception:  # noqa: BLE001 — a single asset's engine failure is non-fatal
+            logger.exception("[weekly-movers] %s: forecast engine failed", c.commodity_code)
             unavailable += 1
             continue
         if not result.get("available"):
+            logger.warning("[weekly-movers] %s: not forecastable (%s)", c.commodity_code, result.get("reason"))
             unavailable += 1
             continue
         hz = (result.get("horizons") or {}).get(str(cfg.horizon_days))
         last_price = result.get("last_price")
         if not hz or not hz.get("points") or not last_price:
+            logger.warning("[weekly-movers] %s: forecast has no usable points or last price", c.commodity_code)
             unavailable += 1
             continue
         end_value = float(hz["points"][-1]["value"])

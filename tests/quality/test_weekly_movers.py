@@ -253,7 +253,7 @@ class _FakeSession:
     def close(self) -> None: ...
 
 
-def test_collect_movers_math_split_and_unavailable(monkeypatch) -> None:
+def test_collect_movers_math_split_and_unavailable(monkeypatch, caplog) -> None:
     import ml.forecast as mlf
     from scripts.weekly_movers_alert import collect_movers
 
@@ -274,6 +274,8 @@ def test_collect_movers_math_split_and_unavailable(monkeypatch) -> None:
     ])
     movers, scanned, unavailable = collect_movers(session, AlertConfig(horizon_days=30))
     assert scanned == 4 and unavailable == 2
+    assert "THIN: not forecastable (need >= 252)" in caplog.text  # each exclusion names its cause
+    assert "DEAD: forecast engine failed" in caplog.text and "engine broke for one asset" in caplog.text
     assert calls["EQ_VN"] == (30,)  # horizon threaded through (str-keyed lookup works)
     by_code = {m.commodity_code: m for m in movers}
     assert by_code["EQ_VN"].is_equity and not by_code["COM"].is_equity
