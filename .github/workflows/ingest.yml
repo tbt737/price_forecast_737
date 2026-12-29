@@ -45,13 +45,16 @@ jobs:
       # is self-healing (fills any recently-missed day). Non-blocking: a scraped-endpoint
       # failure must never fail the futures feed — the freshness gate surfaces VN staleness.
       - name: Ingest VN domestic prices (non-blocking)
+        id: vn_prices
         if: always()
         continue-on-error: true
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
-          python -m etl.ingest --backfill --sources vn_prices
-          python -m etl.ingest --backfill --sources vn_history --history-days 7
+          rc=0 # run both even if the first fails (the shell is `bash -e`), then report it
+          python -m etl.ingest --backfill --sources vn_prices || rc=1
+          python -m etl.ingest --backfill --sources vn_history --history-days 7 || rc=1
+          exit $rc
 
       # VN30 listed equities (30 HOSE blue chips): restatement-aware RECONCILE
       # (etl/restatement.py) — anchor-checks the stored tail, appends new days at the
@@ -77,6 +80,7 @@ jobs:
       # fail-soft in code; these steps are also continue-on-error so a flaky upstream
       # cannot turn CI red on its own.
       - name: Ingest macro FX (non-blocking)
+        id: macro
         if: always()
         continue-on-error: true
         env:
@@ -84,13 +88,16 @@ jobs:
         run: python -m etl.ingest --backfill --sources macro --period 1mo
 
       - name: Ingest weather + events (non-blocking)
+        id: weather_events
         if: always()
         continue-on-error: true
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
-          python -m etl.ingest --backfill --sources weather
-          python -m etl.ingest --backfill --sources events
+          rc=0 # run both even if the first fails (the shell is `bash -e`), then report it
+          python -m etl.ingest --backfill --sources weather || rc=1
+          python -m etl.ingest --backfill --sources events || rc=1
+          exit $rc
 
       # Refresh the ML wide panel after fact writes so forecast exog stays current.
       # Non-blocking: a missing MV (pre-apply_views) or lock contention must not fail
@@ -111,12 +118,16 @@ jobs:
       - name: Surface non-blocking failures
         if: ${{ always() && !cancelled() }}
         env:
-          VN_STOCKS_OUTCOME: ${{ steps.vn_stocks.outcome }}
-          MV_REFRESH_OUTCOME: ${{ steps.mv_refresh.outcome }}
+          OUTCOMES: >-
+            vn_prices=${{ steps.vn_prices.outcome }}
+            vn_stocks=${{ steps.vn_stocks.outcome }}
+            macro=${{ steps.macro.outcome }}
+            weather_events=${{ steps.weather_events.outcome }}
+            mv_refresh=${{ steps.mv_refresh.outcome }}
         run: |
-          echo "INGEST_STEP_OUTCOMES vn_stocks=${VN_STOCKS_OUTCOME} mv_refresh=${MV_REFRESH_OUTCOME}"
-          if [ "$VN_STOCKS_OUTCOME" = "failure" ] || [ "$MV_REFRESH_OUTCOME" = "failure" ]; then
-            echo "::warning::INGEST_PARTIAL_FAIL vn_stocks=${VN_STOCKS_OUTCOME} mv_refresh=${MV_REFRESH_OUTCOME} (job stays green; futures freshness is the critical gate)"
+          echo "INGEST_STEP_OUTCOMES ${OUTCOMES}"
+          if [[ "$OUTCOMES" == *"=failure"* ]]; then
+            echo "::warning::INGEST_PARTIAL_FAIL ${OUTCOMES} (job stays green; futures freshness is the critical gate)"
           fi
 
       # Freshness gate (read-only): the run is green ONLY if futures prices actually

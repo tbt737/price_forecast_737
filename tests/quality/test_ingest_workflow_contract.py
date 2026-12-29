@@ -6,8 +6,10 @@ no CI trigger)."""
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 _WF = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ingest.yml"
@@ -138,11 +140,30 @@ def test_partial_fail_is_surfaced_without_failing_the_job() -> None:
     assert "always()" in str(step.get("if"))
     assert "!cancelled()" in str(step.get("if"))
     # Outcomes are read, not used as a job-level failure.
-    assert "steps.vn_stocks.outcome" in str(step.get("env", {}))
-    assert "steps.mv_refresh.outcome" in str(step.get("env", {}))
+    # Every non-blocking step must be reported, so a new one cannot fail unseen.
+    non_blocking = [s for s in steps if s.get("continue-on-error") is True]
+    assert len(non_blocking) >= 5
+    for s in non_blocking:
+        assert s.get("id"), f"non-blocking step needs an id: {s['name']}"
+        assert f"steps.{s['id']}.outcome" in str(step.get("env", {})), s["name"]
     # Critical futures step and freshness gate stay the only job-failing data gates.
     gate = _with_run(steps, "check_freshness.py")[0]
     assert gate.get("continue-on-error") is not True
+
+
+@pytest.mark.parametrize(("first", "second"), [("vn_prices", "vn_history"), ("weather", "events")])
+def test_a_failed_source_does_not_skip_its_step_sibling(tmp_path: Path, first: str, second: str) -> None:
+    """Run the real step script under CI's ``bash -e`` with a stub whose first source fails."""
+    script = _with_run(_steps(), f"--sources {first}")[0]["run"]
+    calls = tmp_path / "calls"
+    stub = tmp_path / "python"
+    stub.write_text(f'#!/bin/sh\necho "$*" >> "{calls}"\ncase "$*" in *"{first}"*) exit 1;; esac\n')
+    stub.chmod(0o755)
+    proc = subprocess.run(
+        ["bash", "-e", "-c", script], env={"PATH": f"{tmp_path}:/usr/bin:/bin"}, check=False
+    )
+    assert f"--sources {second}" in calls.read_text()  # the sibling still ran
+    assert proc.returncode == 1  # and the failure is still reported
 
 
 def test_slow_vn_stocks_cannot_starve_the_freshness_gate() -> None:
