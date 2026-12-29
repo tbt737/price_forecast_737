@@ -4,6 +4,20 @@
      What shipped (files + contract) · invariants touched · gate numbers · new rules.
      No logs, no transcripts. Prune entries that stop being true. -->
 
+## 2026-12-29 CONSOLIDATE-3 — branch `claude/sharp-hopper-7ezpdb`, NOT merged
+Contains SETTLED-1 (`5ekuw8`) and the 2026-12-28 review (`lthuoh`: per-spec fetch isolation, zero-close
+bars dropped, registry prefix mix-up, 401 on a non-ASCII key, dominant FFT peak). Merge this branch only.
+New: the weekly bulletin logs why each asset was not forecastable (6 were on 2026-12-28, cause unknown);
+a failed `vn_prices`/`weather` fetch no longer skips `vn_history`/`events`; every non-blocking ingest step
+is in the partial-failure warning; postcss patched.
+**Watch:** the FFT-peak fix can change which cycles the backtest-gated `gbm_cyc` candidate uses; it was
+not backtested on production data.
+**OPEN (2026-12-28 production logs):** `mv_ml_daily_features_wide` is still a TABLE, so exogenous features
+are not refreshed; futures "latest" was Sunday 2026-12-27 (a partial bar); NOAA parse still fails; copper
+was emailed as "5.49 USc". The last three are fixed here. The garlic, chilli, onion, peanut and robusta
+series are stale for want of a feed. Vitest 5 / jsdom / Next 16 majors are needed to clear `npm audit`.
+**Gates:** pytest 721 passed, 0 skipped (PG 16 variant included), vitest 82, ruff/mypy/tsc/eslint/build clean.
+
 ## 2026-12-27 SETTLED-1 — branch `claude/sharp-hopper-5ekuw8`, NOT merged
 Fast-forward of CURRENCY-1 plus the settled-bar guard from `sharp-hopper-qc6dlc`; merge this branch
 only. The guard withholds a bar until its session closes, so the critical `futures` freshness limit
