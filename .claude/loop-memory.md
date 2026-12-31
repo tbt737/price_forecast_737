@@ -4,6 +4,20 @@
      What shipped (files + contract) · invariants touched · gate numbers · new rules.
      No logs, no transcripts. Prune entries that stop being true. -->
 
+## 2026-12-31 VN30-SECOND-PASS — branch `claude/sharp-hopper-7tna8t`, NOT merged
+Fast-forward of CONSOLIDATE-3 (`7ezpdb`) plus two changes; merge this branch only.
+(1) Equity fetches that come back empty get one second pass after the full run (180 s budget), ported
+from `hkr9my`, which consolidation had left out. In 25 ingest logs (2026-12-06..30), 22 days had errors
+and they form blocks of 4-9 consecutive tickers, i.e. outages of minutes that the immediate
+3 x 10 s retries cannot outlast. Parse failures now log their cause too.
+(2) Lockfile patches for brace-expansion, minimatch, js-yaml.
+**Ruled out:** the high equity revision numbers are not partial bars. All 4 restatements in those logs
+had 5 of 5 anchors mismatched, and today's bar was never stored.
+**OPEN (25 of 25 logs):** feature table is still a TABLE, NOAA parse still fails (fixed here, unmerged),
+produce series still have no feed. The second pass has not been seen against the live source yet.
+**Gates:** pytest 724 passed + 1 PG skip, vitest 82, ruff/mypy/tsc/eslint/build clean.
+**Rule:** when consolidating, compare what each version of a fix does, not only its title.
+
 ## 2026-12-29 CONSOLIDATE-3 — branch `claude/sharp-hopper-7ezpdb`, NOT merged
 Contains SETTLED-1 (`5ekuw8`) and the 2026-12-28 review (`lthuoh`: per-spec fetch isolation, zero-close
 bars dropped, registry prefix mix-up, 401 on a non-ASCII key, dominant FFT peak). Merge this branch only.
