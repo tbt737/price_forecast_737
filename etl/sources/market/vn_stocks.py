@@ -172,8 +172,11 @@ class VnStockHistorySource(BaseSource):
                 rows = _fetch_chart_rows(
                     url, fetch=self._fetch, parser=parser, scale=spec.scale, sleep=self._sleep
                 )
-            except (OSError, ValueError, KeyError, IndexError, json.JSONDecodeError):
-                continue  # network/template/parse failure is fail-soft per endpoint
+            except (OSError, ValueError, KeyError, IndexError, json.JSONDecodeError) as exc:
+                # fail-soft per endpoint, but say why: a timeout, an HTTP block and a
+                # malformed body need different fixes and all look "empty" downstream
+                logger.warning("%s: fetch failed (%s: %s) — skipping", spec.ticker, type(exc).__name__, exc)
+                continue
             origin_base = spec.url_template.split("?", 1)[0]
             seen: set[date] = set()
             for row in rows:
