@@ -43,6 +43,7 @@ jobs:
       # is self-healing (fills any recently-missed day). Non-blocking: a scraped-endpoint
       # failure must never fail the futures feed — the freshness gate surfaces VN staleness.
       - name: Ingest VN domestic prices (non-blocking)
+        id: vn_domestic
         if: always()
         continue-on-error: true
         env:
@@ -63,6 +64,10 @@ jobs:
       # needs DATABASE_URL), so it still self-heals after an unrelated failure — but it
       # must not fire on a cancelled run (owner decision 2026-07-11, observation 3).
       - name: Ingest VN30 equities (non-blocking, flag-gated)
+        id: vn_stocks
+        # Each instrument commits on its own, so a cut-off keeps finished work and leaves the
+        # 15-minute job time for the freshness gate when the upstream is fully down.
+        timeout-minutes: 11
         if: ${{ !cancelled() && vars.ENABLE_VN_STOCKS_INGEST == 'true' }}
         continue-on-error: true
         env:
@@ -73,6 +78,7 @@ jobs:
       # fail-soft in code; these steps are also continue-on-error so a flaky upstream
       # cannot turn CI red on its own.
       - name: Ingest macro FX (non-blocking)
+        id: macro
         if: always()
         continue-on-error: true
         env:
@@ -80,6 +86,7 @@ jobs:
         run: python -m etl.ingest --backfill --sources macro --period 1mo
 
       - name: Ingest weather + events (non-blocking)
+        id: weather_events
         if: always()
         continue-on-error: true
         env:
@@ -92,6 +99,7 @@ jobs:
       # Non-blocking: a missing MV (pre-apply_views) or lock contention must not fail
       # the price feed — freshness gate below still enforces data advancement.
       - name: Refresh ML feature view (non-blocking)
+        id: ml_view
         if: always()
         continue-on-error: true
         env:
@@ -106,3 +114,13 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python scripts/check_freshness.py
+
+      # continue-on-error keeps the run green, which also hides a step that fails every
+      # day. Annotate the run with each one (visibility only: never changes the result).
+      - name: Report masked step failures
+        if: always()
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          echo "$STEPS" | jq -r 'to_entries[] | select(.value.outcome == "failure" and .value.conclusion == "success")
+            | "::warning title=Non-blocking step failed::\(.key) failed in this run; see its log"'

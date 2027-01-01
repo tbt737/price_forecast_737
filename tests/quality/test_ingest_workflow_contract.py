@@ -118,3 +118,21 @@ def test_ml_feature_refresh_step_present_and_non_blocking() -> None:
     assert step.get("continue-on-error") is True
     assert str(step.get("if")).strip() == "always()"
     assert "${{ secrets.DATABASE_URL }}" in (step.get("env", {}) or {}).get("DATABASE_URL", "")
+
+
+def test_reconcile_deadline_fits_inside_the_step_timeout() -> None:
+    from etl.ingestion.config import load_ingestion_config
+
+    step = next(s for s in _steps() if s.get("id") == "vn_stocks")
+    deadline = load_ingestion_config().vn_stocks_reconcile.retry_deadline_seconds
+    # 60s margin: one last retry may still need a window fetch plus a 30s deep fetch
+    assert deadline + 60 <= step["timeout-minutes"] * 60
+
+
+def test_masked_step_failures_are_reported() -> None:
+    """Every continue-on-error step needs an id, or the report step cannot see it fail."""
+    steps = _steps()
+    masked = [s for s in steps if s.get("continue-on-error")]
+    assert masked and all(s.get("id") for s in masked)
+    report = steps[-1]
+    assert report["if"] == "always()" and "toJSON(steps)" in report["env"]["STEPS"]
