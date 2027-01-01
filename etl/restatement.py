@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import calendar
 import sys
+import time
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -91,10 +92,11 @@ def _stored_series(session: Session, spec: VnStockSpec) -> tuple[int | None, dic
 
 
 def _fetch_records(
-    spec: VnStockSpec, *, date_from: date, date_to: date, fetch: StockFetch | None
+    spec: VnStockSpec, *, date_from: date, date_to: date, fetch: StockFetch | None,
+    timeout: float = 30.0,
 ) -> list[NormalizedRecord]:
     """Collect + provenance-gate the spec's records over [date_from, date_to]."""
-    source = VnStockHistorySource([spec], date_from=_ts(date_from), date_to=_ts(date_to), fetch=fetch)
+    source = VnStockHistorySource([spec], date_from=_ts(date_from), date_to=_ts(date_to), fetch=fetch, timeout=timeout)
     return list(source.gate().accepted)
 
 
@@ -138,6 +140,161 @@ def _max_abs_return_pct(closes: list[tuple[date, float]]) -> float:
     return worst
 
 
+def _reconcile_one(
+    session: Session,
+    resolver: ReferenceResolver,
+    spec: VnStockSpec,
+    *,
+    today: date,
+    cfg: StockReconcileConfig,
+    history_days: int,
+    fetch: StockFetch | None,
+    dry_run: bool,
+) -> dict[str, Any]:
+    """Reconcile one instrument and return its report item (``error`` persists nothing,
+    so calling this again for the same spec is safe)."""
+    deep_from = date.fromisoformat(cfg.deep_from)
+    item: dict[str, Any] = {
+        "commodity_code": spec.commodity_code,
+        "instrument_code": spec.instrument_code,
+        "warnings": [],
+    }
+
+    latest_rev, stored = _stored_series(session, spec)
+    if latest_rev is None or not stored:
+        # Nothing stored yet: the initial deep backfill is a deliberate operator
+        # step (prod sequence step 8), never a side effect of the daily reconcile.
+        item["status"] = "empty"
+        return item
+
+    # Window ALWAYS reaches back to the stored tail (minus a small buffer) — a
+    # fixed N-day window would go permanently `no_anchor` after any gap > N days
+    # (Tết closure, a stretch of failed runs, backfill-then-enable-later), because
+    # the window slides forward daily while the store never grows.
+    window_from = date.fromordinal(today.toordinal() - max(1, history_days))
+    anchor_floor = date.fromordinal(max(stored).toordinal() - 3)
+    window = _fetch_records(spec, date_from=min(window_from, anchor_floor),
+                            date_to=today, fetch=fetch, timeout=cfg.window_timeout_seconds)
+    fetched: dict[date, float] = {
+        r.observation_date: float(r.value)
+        for r in window
+        if r.observation_date is not None and r.value
+    }
+    if not fetched:
+        item["status"] = "error"
+        item["fetch_failed"] = True
+        item["warnings"].append("window fetch yielded no usable bars")
+        return item
+
+    # Anchors: most recent stored dates the source also serves (today excluded —
+    # an intraday bar may still be forming and is not evidence of a restatement).
+    overlap = sorted(d for d in stored if d in fetched and d != today)
+    anchors = overlap[-max(1, cfg.anchor_days):]
+    item["anchors_checked"] = len(anchors)
+    if not anchors:
+        # The window reaches the stored tail by construction, so an empty overlap
+        # means the source no longer serves our stored dates (delisting / dead
+        # ticker) — fail closed AND surface it (counts into ok:false ⇒ exit 1).
+        item["status"] = "no_anchor"
+        item["warnings"].append("source no longer serves any stored date — cannot verify basis")
+        return item
+
+    mismatched = [
+        d for d in anchors
+        if stored[d] <= 0 or abs(fetched[d] / stored[d] - 1.0) * 100.0 > cfg.epsilon_pct
+    ]
+    item["mismatched_anchors"] = len(mismatched)
+
+    if mismatched:
+        # RESTATED: refetch the whole history and insert it as one new revision.
+        new_rev = latest_rev + 1
+        deep = _fetch_records(spec, date_from=deep_from, date_to=today, fetch=fetch)
+        # Point-in-time: a corporate-action restatement only became KNOWABLE on the
+        # reconcile day. Stamp release_date=today (still satisfying
+        # release_date >= observation_date) so as-of backtests before today keep
+        # the prior revision; live latest-revision reads still see the new basis.
+        deep = [
+            replace(
+                r,
+                revision=new_rev,
+                source_record_id=f"{r.source_record_id}@r{new_rev}",
+                release_date=max(today, r.observation_date or today),
+            )
+            for r in deep
+        ]
+        payloads, invalid = _payloads(session, resolver, deep)
+        # Coverage = share of the STORED DATES the reload reproduces (never a raw
+        # row count: a capped/paginated response that adds pre-history but drops
+        # the recent tail must not become the canonical series — that would
+        # truncate history AND strand future runs in permanent `no_anchor`).
+        payload_dates = {p["price_date"] for p in payloads}
+        coverage = len(payload_dates & set(stored)) / max(1, len(stored))
+        if invalid or coverage < cfg.min_reload_coverage:
+            # A partial reload would BECOME the canonical series (single-basis
+            # read rule) and silently truncate history — refuse instead.
+            item["status"] = "error"
+            if not deep:
+                item["fetch_failed"] = True
+            item["warnings"].append(
+                f"reload rejected: invalid={invalid}, stored-date coverage={coverage:.2f} "
+                f"< min {cfg.min_reload_coverage} of {len(stored)} stored dates"
+            )
+            return item
+        worst = _max_abs_return_pct([(p["price_date"], float(p["value"])) for p in payloads])
+        if worst > cfg.jump_alert_pct:
+            item["warnings"].append(f"abnormal jump in reloaded series: {worst:.1f}% day-over-day")
+        item["revision"] = new_rev
+        item["rows"] = len(payloads)
+        if dry_run:
+            item["status"] = "would_restate"
+            return item
+        try:
+            _atomic_insert(session, FactFamily.price_daily, payloads)
+        except SQLAlchemyError as exc:  # rolled back — nothing persisted
+            item["status"] = "error"
+            item["warnings"].append(f"atomic reload failed: {type(exc).__name__}")
+            return item
+        item["status"] = "restated"
+        return item
+
+    # Basis verified — plain append of genuinely new dates at the SAME revision.
+    new_dates = sorted(d for d in fetched if d not in stored)
+    if not new_dates:
+        item["status"] = "fresh"
+        return item
+    recs = [
+        # revision ≥ 1 appends also get the revision-qualified provenance id so a
+        # rev-N row never shares source_record_id with a rev-0 row of the same date
+        replace(r, revision=latest_rev, source_record_id=f"{r.source_record_id}@r{latest_rev}")
+        if latest_rev
+        else r
+        for r in window
+        if r.observation_date in set(new_dates)
+    ]
+    payloads, invalid = _payloads(session, resolver, recs)
+    if invalid:
+        item["warnings"].append(f"{invalid} window record(s) failed validation and were skipped")
+    last_stored = max(stored)
+    worst = _max_abs_return_pct(
+        [(last_stored, stored[last_stored])] + [(p["price_date"], float(p["value"])) for p in payloads]
+    )
+    if worst > cfg.jump_alert_pct:
+        item["warnings"].append(f"abnormal jump at append boundary: {worst:.1f}% day-over-day")
+    item["revision"] = latest_rev
+    item["rows"] = len(payloads)
+    if dry_run:
+        item["status"] = "would_append"
+        return item
+    try:
+        _atomic_insert(session, FactFamily.price_daily, payloads)
+    except SQLAlchemyError as exc:
+        item["status"] = "error"
+        item["warnings"].append(f"atomic append failed: {type(exc).__name__}")
+        return item
+    item["status"] = "appended"
+    return item
+
+
 def reconcile_stock_history(
     session: Session,
     specs: list[VnStockSpec],
@@ -155,147 +312,31 @@ def reconcile_stock_history(
       ``restated``/``would_restate`` | ``error`` (fail-closed; nothing persisted).
     """
     cfg = config or StockReconcileConfig()
-    deep_from = date.fromisoformat(cfg.deep_from)
     resolver = ReferenceResolver(session)
-    items: list[dict[str, Any]] = []
 
-    for spec in specs:
-        item: dict[str, Any] = {
-            "commodity_code": spec.commodity_code,
-            "instrument_code": spec.instrument_code,
-            "warnings": [],
-        }
-        items.append(item)
-
-        latest_rev, stored = _stored_series(session, spec)
-        if latest_rev is None or not stored:
-            # Nothing stored yet: the initial deep backfill is a deliberate operator
-            # step (prod sequence step 8), never a side effect of the daily reconcile.
-            item["status"] = "empty"
-            continue
-
-        # Window ALWAYS reaches back to the stored tail (minus a small buffer) — a
-        # fixed N-day window would go permanently `no_anchor` after any gap > N days
-        # (Tết closure, a stretch of failed runs, backfill-then-enable-later), because
-        # the window slides forward daily while the store never grows.
-        window_from = date.fromordinal(today.toordinal() - max(1, history_days))
-        anchor_floor = date.fromordinal(max(stored).toordinal() - 3)
-        window = _fetch_records(spec, date_from=min(window_from, anchor_floor),
-                                date_to=today, fetch=fetch)
-        fetched: dict[date, float] = {
-            r.observation_date: float(r.value)
-            for r in window
-            if r.observation_date is not None and r.value
-        }
-        if not fetched:
-            item["status"] = "error"
-            item["warnings"].append("window fetch yielded no usable bars")
-            continue
-
-        # Anchors: most recent stored dates the source also serves (today excluded —
-        # an intraday bar may still be forming and is not evidence of a restatement).
-        overlap = sorted(d for d in stored if d in fetched and d != today)
-        anchors = overlap[-max(1, cfg.anchor_days):]
-        item["anchors_checked"] = len(anchors)
-        if not anchors:
-            # The window reaches the stored tail by construction, so an empty overlap
-            # means the source no longer serves our stored dates (delisting / dead
-            # ticker) — fail closed AND surface it (counts into ok:false ⇒ exit 1).
-            item["status"] = "no_anchor"
-            item["warnings"].append("source no longer serves any stored date — cannot verify basis")
-            continue
-
-        mismatched = [
-            d for d in anchors
-            if stored[d] <= 0 or abs(fetched[d] / stored[d] - 1.0) * 100.0 > cfg.epsilon_pct
-        ]
-        item["mismatched_anchors"] = len(mismatched)
-
-        if mismatched:
-            # RESTATED: refetch the whole history and insert it as one new revision.
-            new_rev = latest_rev + 1
-            deep = _fetch_records(spec, date_from=deep_from, date_to=today, fetch=fetch)
-            # Point-in-time: a corporate-action restatement only became KNOWABLE on the
-            # reconcile day. Stamp release_date=today (still satisfying
-            # release_date >= observation_date) so as-of backtests before today keep
-            # the prior revision; live latest-revision reads still see the new basis.
-            deep = [
-                replace(
-                    r,
-                    revision=new_rev,
-                    source_record_id=f"{r.source_record_id}@r{new_rev}",
-                    release_date=max(today, r.observation_date or today),
-                )
-                for r in deep
-            ]
-            payloads, invalid = _payloads(session, resolver, deep)
-            # Coverage = share of the STORED DATES the reload reproduces (never a raw
-            # row count: a capped/paginated response that adds pre-history but drops
-            # the recent tail must not become the canonical series — that would
-            # truncate history AND strand future runs in permanent `no_anchor`).
-            payload_dates = {p["price_date"] for p in payloads}
-            coverage = len(payload_dates & set(stored)) / max(1, len(stored))
-            if invalid or coverage < cfg.min_reload_coverage:
-                # A partial reload would BECOME the canonical series (single-basis
-                # read rule) and silently truncate history — refuse instead.
-                item["status"] = "error"
-                item["warnings"].append(
-                    f"reload rejected: invalid={invalid}, stored-date coverage={coverage:.2f} "
-                    f"< min {cfg.min_reload_coverage} of {len(stored)} stored dates"
-                )
-                continue
-            worst = _max_abs_return_pct([(p["price_date"], float(p["value"])) for p in payloads])
-            if worst > cfg.jump_alert_pct:
-                item["warnings"].append(f"abnormal jump in reloaded series: {worst:.1f}% day-over-day")
-            item["revision"] = new_rev
-            item["rows"] = len(payloads)
-            if dry_run:
-                item["status"] = "would_restate"
-                continue
-            try:
-                _atomic_insert(session, FactFamily.price_daily, payloads)
-            except SQLAlchemyError as exc:  # rolled back — nothing persisted
-                item["status"] = "error"
-                item["warnings"].append(f"atomic reload failed: {type(exc).__name__}")
-                continue
-            item["status"] = "restated"
-            continue
-
-        # Basis verified — plain append of genuinely new dates at the SAME revision.
-        new_dates = sorted(d for d in fetched if d not in stored)
-        if not new_dates:
-            item["status"] = "fresh"
-            continue
-        recs = [
-            # revision ≥ 1 appends also get the revision-qualified provenance id so a
-            # rev-N row never shares source_record_id with a rev-0 row of the same date
-            replace(r, revision=latest_rev, source_record_id=f"{r.source_record_id}@r{latest_rev}")
-            if latest_rev
-            else r
-            for r in window
-            if r.observation_date in set(new_dates)
-        ]
-        payloads, invalid = _payloads(session, resolver, recs)
-        if invalid:
-            item["warnings"].append(f"{invalid} window record(s) failed validation and were skipped")
-        last_stored = max(stored)
-        worst = _max_abs_return_pct(
-            [(last_stored, stored[last_stored])] + [(p["price_date"], float(p["value"])) for p in payloads]
-        )
-        if worst > cfg.jump_alert_pct:
-            item["warnings"].append(f"abnormal jump at append boundary: {worst:.1f}% day-over-day")
-        item["revision"] = latest_rev
-        item["rows"] = len(payloads)
-        if dry_run:
-            item["status"] = "would_append"
-            continue
-        try:
-            _atomic_insert(session, FactFamily.price_daily, payloads)
-        except SQLAlchemyError as exc:
-            item["status"] = "error"
-            item["warnings"].append(f"atomic append failed: {type(exc).__name__}")
-            continue
-        item["status"] = "appended"
+    # An upstream stall outlasts any immediate retry, so instruments whose fetch failed
+    # wait for a later pass (a rejected reload would only be rejected again). No retry
+    # starts after the deadline: a run killed by the CI timeout prints no report.
+    deadline = time.monotonic() + cfg.retry_deadline_seconds
+    results: dict[str, dict[str, Any]] = {}
+    pending = list(specs)
+    for attempt in range(1 + max(0, cfg.retry_passes)):
+        if attempt and cfg.retry_pause_seconds > 0 and time.monotonic() < deadline:
+            time.sleep(cfg.retry_pause_seconds)
+        for spec in pending:
+            if attempt and time.monotonic() >= deadline:
+                break
+            item = _reconcile_one(
+                session, resolver, spec, today=today, cfg=cfg,
+                history_days=history_days, fetch=fetch, dry_run=dry_run,
+            )
+            if attempt:
+                item["retries"] = attempt
+            results[spec.instrument_code] = item
+        pending = [s for s in pending if results[s.instrument_code].get("fetch_failed")]
+        if not pending:
+            break
+    items = list(results.values())
 
     statuses: list[str] = [str(i.get("status")) for i in items]
     return {

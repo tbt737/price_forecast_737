@@ -12,6 +12,7 @@ from __future__ import annotations
 import calendar
 import json
 from datetime import date, timedelta
+from http.client import IncompleteRead
 from typing import Any
 
 import pytest
@@ -402,11 +403,65 @@ def test_restated_rows_release_date_is_reconcile_day(session: Session) -> None:
     assert rel == {TODAY}
 
 
+def test_reload_missing_one_stored_date_is_refused(session: Session) -> None:
+    """A reload becomes the canonical series, so a single dropped date disappears from
+    every read path. Needs >=10 stored dates: one missing of 10 is exactly 0.9."""
+    stored = {TODAY - timedelta(days=i): 100.0 + i for i in range(1, 11)}
+    _seed_initial(session, stored)
+    oldest = min(stored)
+    partial = {d: round(v * 0.85, 4) for d, v in stored.items() if d != oldest}
+    report = reconcile_stock_history(session, [_spec()], today=TODAY, fetch=_fetch_for(partial), dry_run=False)
+    item = report["instruments"][0]
+    assert item["status"] == "error" and "retries" not in item  # deterministic: not retried
+    assert _series(session) == pytest.approx(stored)
+
+
+def test_stalled_fetch_is_retried_in_a_later_pass(session: Session) -> None:
+    _seed_initial(session, BASIS_A)
+    grown = {**BASIS_A, TODAY - timedelta(days=1): 101.0}
+    calls: list[str] = []
+
+    def stalls_once(url: str) -> str:
+        calls.append(url)
+        if len(calls) == 1:
+            raise IncompleteRead(b"{")  # truncated body: an HTTPException, not an OSError
+        return _fetch_for(grown)(url)
+
+    report = reconcile_stock_history(session, [_spec()], today=TODAY, fetch=stalls_once, dry_run=False)
+    item = report["instruments"][0]
+    assert report["ok"] and item["status"] == "appended" and item["retries"] == 1
+    assert _series(session) == pytest.approx(grown)
+
+
+def test_dead_endpoint_stops_after_the_configured_passes(
+    session: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    _seed_initial(session, BASIS_A)
+    calls: list[str] = []
+
+    def dead(url: str) -> str:
+        calls.append(url)
+        raise TimeoutError("timed out")
+
+    report = reconcile_stock_history(
+        session, [_spec()], today=TODAY, fetch=dead, dry_run=False, config=StockReconcileConfig(retry_passes=2)
+    )
+    assert not report["ok"] and report["totals"] == {"error": 1}
+    assert len(calls) == 3
+    assert "TimeoutError" in caplog.text  # the cause is logged, not swallowed
+
+    calls.clear()
+    past_deadline = StockReconcileConfig(retry_passes=2, retry_deadline_seconds=0.0)
+    reconcile_stock_history(session, [_spec()], today=TODAY, fetch=dead, config=past_deadline)
+    assert len(calls) == 1
+
+
 # ── config plumbing ──────────────────────────────────────────────────────────
 def test_reconcile_config_loads_from_sources_yaml() -> None:
     cfg = load_ingestion_config()
     rc = cfg.vn_stocks_reconcile
     assert isinstance(rc, StockReconcileConfig)
     assert rc.epsilon_pct == 0.5 and rc.anchor_days == 5
-    assert rc.jump_alert_pct == 15.0 and rc.min_reload_coverage == 0.9
+    assert rc.jump_alert_pct == 15.0 and rc.min_reload_coverage == 1.0
+    assert rc.retry_passes == 2 and rc.window_timeout_seconds == 10.0
     assert rc.deep_from == "2000-01-01"

@@ -15,9 +15,12 @@ tests never touch the network; per-endpoint failures are fail-soft (skip, don't 
 from __future__ import annotations
 
 import json
+import logging
 import math
 from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
+from http.client import HTTPException
 from typing import Any
 
 from etl.contracts import FactFamily, NormalizedRecord
@@ -25,15 +28,17 @@ from etl.ingestion.config import VnStockSpec
 from etl.provenance import attach_provenance
 from etl.sources.base import BaseSource
 
+logger = logging.getLogger(__name__)
+
 #: fetch(url) -> raw response body (text)
 StockFetch = Callable[[str], str]
 
 
-def _http_fetch(url: str) -> str:
+def _http_fetch(url: str, timeout: float = 30.0) -> str:
     import urllib.request
 
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - fixed https chart endpoints
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - fixed https chart endpoints
         return resp.read().decode("utf-8", errors="replace")
 
 
@@ -91,11 +96,12 @@ class VnStockHistorySource(BaseSource):
         date_from: int,
         date_to: int,
         fetch: StockFetch | None = None,
+        timeout: float = 30.0,
     ) -> None:
         self._specs = specs
         self._from = int(date_from)
         self._to = int(date_to)
-        self._fetch = fetch or _http_fetch
+        self._fetch = fetch or partial(_http_fetch, timeout=timeout)
         self.source_code = specs[0].source_code if specs else "vn_stocks"
 
     def collect(self) -> Iterable[NormalizedRecord]:
@@ -109,7 +115,9 @@ class VnStockHistorySource(BaseSource):
                 # this endpoint like any other per-endpoint failure, not crash the run
                 url = spec.url_template.format(ts_from=self._from, ts_to=self._to, ticker=spec.ticker)
                 rows = parser(self._fetch(url), spec.scale)
-            except (OSError, ValueError, KeyError, IndexError, json.JSONDecodeError):
+            except (OSError, HTTPException, ValueError, KeyError, IndexError, json.JSONDecodeError) as exc:
+                # Name the cause: a silent skip makes a stalled upstream look like "no bars".
+                logger.warning("%s: fetch/parse failed (%s: %s)", spec.instrument_code, type(exc).__name__, exc)
                 continue  # network/template/parse failure is fail-soft per endpoint
             origin_base = spec.url_template.split("?", 1)[0]
             seen: set[date] = set()

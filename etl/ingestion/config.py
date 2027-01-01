@@ -90,7 +90,11 @@ class StockReconcileConfig:
     anchor_days: int = 5  # how many recent stored dates to re-verify
     jump_alert_pct: float = 15.0  # day-over-day |return| that only WARNS (HOSE band ±7%)
     deep_from: str = "2000-01-01"  # full-history refetch window start (ISO date)
-    min_reload_coverage: float = 0.9  # reloaded series must cover ≥ this × stored dates
+    min_reload_coverage: float = 1.0  # reloaded series must cover ≥ this × stored dates
+    window_timeout_seconds: float = 10.0  # socket timeout of the short anchor-window fetch
+    retry_passes: int = 2  # extra passes over the instruments whose fetch failed
+    retry_pause_seconds: float = 0.0  # pause before each extra pass
+    retry_deadline_seconds: float = 540.0  # no retry starts later than this into the run
 
 
 @dataclass(frozen=True)
@@ -433,7 +437,11 @@ def load_ingestion_config(path: Path = CONFIG_PATH) -> IngestionConfig:
         anchor_days=int(rc.get("anchor_days", 5)),
         jump_alert_pct=float(rc.get("jump_alert_pct", 15.0)),
         deep_from=str(rc.get("deep_from", "2000-01-01")),
-        min_reload_coverage=float(rc.get("min_reload_coverage", 0.9)),
+        min_reload_coverage=float(rc.get("min_reload_coverage", 1.0)),
+        window_timeout_seconds=float(rc.get("window_timeout_seconds", 10.0)),
+        retry_passes=int(rc.get("retry_passes", 2)),
+        retry_pause_seconds=float(rc.get("retry_pause_seconds", 0.0)),
+        retry_deadline_seconds=float(rc.get("retry_deadline_seconds", 540.0)),
     )
 
     return IngestionConfig(
