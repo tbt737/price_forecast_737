@@ -61,17 +61,27 @@ def classify(group, latest: date | None, today: date, strict: bool) -> str:
     return "fail" if (group.critical or strict) else "warn"
 
 
-def _latest_date(session, commodities: list[str]) -> date | None:
+def stale_members(
+    latest_by_code: dict[str, date], commodities: list[str], today: date, max_gap_days: int
+) -> list[tuple[str, date | None]]:
+    """Group members past ``max_gap_days``, including those with no data at all. The group
+    verdict uses the newest date of ANY member, so one live ticker hides every dead one."""
+    members = [(code, latest_by_code.get(code)) for code in commodities]
+    return [(code, latest) for code, latest in members if not is_within_gap(latest, today, max_gap_days)]
+
+
+def _latest_dates(session, commodities: list[str]) -> dict[str, date]:
     from sqlalchemy import text
 
-    return session.execute(
+    rows = session.execute(
         text(
-            "SELECT max(f.price_date) FROM fact_price_daily f "
+            "SELECT co.commodity_code, max(f.price_date) FROM fact_price_daily f "
             "JOIN dim_commodity co ON co.commodity_key = f.commodity_key "
-            "WHERE co.commodity_code = ANY(:codes)"
+            "WHERE co.commodity_code = ANY(:codes) GROUP BY co.commodity_code"
         ),
         {"codes": list(commodities)},
-    ).scalar()
+    ).all()
+    return {code: latest for code, latest in rows if latest is not None}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -110,7 +120,8 @@ def main(argv: list[str] | None = None) -> int:
     warned = False
     try:
         for g in groups:
-            latest = _latest_date(session, list(g.commodities))
+            by_code = _latest_dates(session, list(g.commodities))
+            latest = max(by_code.values(), default=None)
             tag = "critical" if g.critical else "non-critical"
             verdict = classify(g, latest, today, args.strict)
             if verdict == "ok":
@@ -125,6 +136,11 @@ def main(argv: list[str] | None = None) -> int:
                     should_fail = True
                 else:
                     warned = True
+            # Visibility only: the exit code still follows the group verdict.
+            lagging = stale_members(by_code, list(g.commodities), today, g.max_gap_days)
+            if lagging and verdict == "ok":
+                detail = ", ".join(f"{code} ({when or 'no data'})" for code, when in lagging)
+                print(f"[freshness] WARNING — {g.name}: {len(lagging)} stale member(s): {detail}", file=sys.stderr)
     finally:
         session.close()
 

@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
-from check_freshness import classify, is_within_gap, select_groups  # noqa: E402
+from check_freshness import classify, is_within_gap, select_groups, stale_members  # noqa: E402
 
 from etl.ingestion.config import FreshnessGroup, load_freshness_groups  # noqa: E402
 
@@ -86,3 +86,10 @@ def test_classify_fresh_is_ok_even_strict() -> None:
     today = date(2026, 7, 4)
     assert classify(_VN, date(2026, 7, 3), today, strict=True) == "ok"
     assert classify(_FUT, date(2026, 7, 3), today, strict=True) == "ok"
+
+
+def test_stale_members_exposes_what_the_group_maximum_hides() -> None:
+    today = date(2026, 7, 4)
+    latest = {"A": date(2026, 7, 3), "B": date(2026, 6, 1)}
+    assert classify(_VN, max(latest.values()), today, strict=True) == "ok"
+    assert stale_members(latest, ["A", "B", "C"], today, 4) == [("B", date(2026, 6, 1)), ("C", None)]
