@@ -4,6 +4,19 @@
      What shipped (files + contract) · invariants touched · gate numbers · new rules.
      No logs, no transcripts. Prune entries that stop being true. -->
 
+## 2027-01-01 INGEST-VISIBILITY-1 — INGEST_VISIBILITY_1_PASS (branch only; not merged)
+VN equity reconcile retries failed fetches in later passes and logs the cause; reload coverage
+0.9 → 1.0; freshness gate names stale members; ingest run annotates masked step failures; web
+lockfile security patches (next 15.5.31).
+**Invariants checked:** INV-1, INV-2, INV-7. Independent reviewer: 2 medium + 3 low; the ONI parser
+fix was withdrawn on its finding, the rest fixed or recorded.
+**Gates:** pytest 627 passed + 1 PostgreSQL-only skip, Vitest 78, ruff/mypy/workflows/web build pass.
+**Open (owner):** (a) NOAA ONI parser reads `YEAR SEAS`, the file is `SEAS YR`, so it has never
+ingested a row; fixing it loads history since 1950 with back-dated release dates (INV-3) — decide
+the vintage policy first. (b) prod `mv_ml_daily_features_wide` is still a TABLE, daily refresh fails.
+**Verified rule:** a green ingest run is not evidence that continue-on-error steps worked; read step
+outcomes. Evidence: `test_ingest_workflow_contract.py::test_masked_step_failures_are_reported`.
+
 ## 2026-11-23 RESTATE-1-OFFLINE-GATE — RESTATE_1_OFFLINE_RELEASE_GATE_PASS
 Independent verifier PASS on `b2477a1a662c6258fd0ee15bf9d0f0f8fa8088fe` (base `fd05417`).
 One test pins API and ML to the complete latest revision using a date only in the older
