@@ -314,3 +314,17 @@ def test_usda_bulk_connector_source_id_and_unit_contract() -> None:
     assert record.unit == "(1000 HA)"
     assert record.region_code == "US"
     assert gate_record(record) == []
+
+def test_noaa_store_from_withholds_revised_history() -> None:
+    """The file republishes revised values since 1950; only the configured recent window may
+    be stored, or back-dated revisions would leak into point-in-time features."""
+    rows = [{"date": date(1950, 2, 1), "value": -1.5}, {"date": date(2026, 9, 1), "value": 0.4},
+            {"date": date(2026, 10, 1), "value": 0.5}, {"date": date(2026, 11, 1), "value": 0.6}]
+    spec = EventRiskSpec("el_nino_la_nina", "climate", "NOAA", 10, store_from=date(2026, 10, 1))
+    kept = [r.observation_date for r in NoaaOniSource([spec], fetch=lambda: rows).collect()]
+    assert kept == [date(2026, 10, 1), date(2026, 11, 1)]
+
+
+def test_shipped_noaa_config_bounds_stored_history() -> None:
+    (spec,) = [s for s in load_ingestion_config().events if s.metric_code == "el_nino_la_nina"]
+    assert spec.store_from is not None and spec.store_from >= date(2026, 10, 1)

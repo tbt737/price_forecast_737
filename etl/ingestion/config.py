@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import time
+from datetime import date, time
 from pathlib import Path
 from typing import Any
 
@@ -123,6 +123,7 @@ class EventRiskSpec:
     source_code: str
     release_lag_days: int
     description: str | None = None
+    store_from: date | None = None  # older observations are not stored (None = keep all)
 
 @dataclass(frozen=True)
 class SupplyDemandMetricDetail:
@@ -368,6 +369,7 @@ def load_ingestion_config(path: Path = CONFIG_PATH) -> IngestionConfig:
             source_code=ev_source,
             release_lag_days=ev_lag,
             description=m.get("description"),
+            store_from=date.fromisoformat(str(m["store_from"])) if m.get("store_from") else None,
         )
         for m in ev.get("metrics", [])
     ]

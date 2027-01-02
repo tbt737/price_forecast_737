@@ -11,6 +11,7 @@ import math
 import urllib.request
 from collections.abc import Callable, Iterable
 from datetime import date, timedelta
+from http.client import HTTPException
 from typing import Any
 
 from etl.contracts import FactFamily, NormalizedRecord
@@ -98,12 +99,14 @@ class NoaaOniSource(BaseSource):
         # expected network/HTTP/empty/parse cases are caught — programmer errors propagate.
         try:
             rows = list(self._fetch())
-        except (OSError, RuntimeError, ValueError) as exc:
+        except (OSError, HTTPException, RuntimeError, ValueError) as exc:
             logger.warning("NOAA ONI fetch unavailable (%s) — skipping event_risk this run", exc)
             return records
 
         for row in rows:
             obs: date = row["date"]
+            if spec.store_from is not None and obs < spec.store_from:
+                continue  # revised history: its original vintage is unknown (see sources.yaml)
             payload = {
                 "metric_code": spec.metric_code,
                 "data_source_code": spec.source_code,

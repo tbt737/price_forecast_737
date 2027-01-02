@@ -54,7 +54,11 @@ events:
   source_code: NOAA
   release_lag_days: 10
   metrics:
-    - { metric_code: el_nino_la_nina, category: "climate", description: "NOAA Oceanic Nino Index" }
+    # NOAA re-publishes the full series since 1950 with REVISED values. Storing that history
+    # under its original release dates would show a backtest numbers nobody had at the time,
+    # and stored rows are never overwritten. Only observations from store_from on are kept,
+    # until the owner decides how historical vintages should be dated.
+    - { metric_code: el_nino_la_nina, category: "climate", description: "NOAA Oceanic Nino Index", store_from: "2026-10-01" }
 
 supply_demand:
   source_code: USDA_FAS
