@@ -354,3 +354,18 @@ def test_vnappmob_wrong_shape_chunk_is_skipped_not_fatal(body: str) -> None:
                            fetch=lambda *a: body, mint_key=lambda url: _TOKEN).collect()
     )
     assert recs == []
+
+
+def test_collect_truncated_body_keeps_other_endpoints() -> None:
+    from http.client import IncompleteRead
+
+    specs = _specs()
+
+    def fetch(url: str) -> str:
+        if url == specs[0].url:
+            raise IncompleteRead(b"{")
+        return _fetch(url)
+
+    kept = {r.instrument_code for r in VnDomesticPriceSource(specs, fetch=fetch, today=date(2026, 6, 30)).collect()}
+    expected = {s.instrument_code for s in specs if s.url != specs[0].url}
+    assert expected and kept == expected

@@ -22,6 +22,7 @@ import time
 import urllib.request
 from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta
+from http.client import HTTPException
 from typing import Any
 
 from etl.contracts import FactFamily, NormalizedRecord
@@ -76,7 +77,10 @@ def _fetch_chart_rows(
         try:
             rows = parser(fetch(url), scale)
             reason = "empty response (no bars)"
-        except OSError as exc:  # includes HTTPError/URLError/timeouts
+        except (OSError, HTTPException) as exc:
+            # OSError covers HTTPError/URLError/timeouts; a body cut off mid-transfer raises
+            # IncompleteRead, an HTTPException that is NOT an OSError, and used to abort the
+            # whole equity run.
             rows = []
             reason = f"{type(exc).__name__}: {exc}"
         if rows:

@@ -19,6 +19,7 @@ import math
 import re
 from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta
+from http.client import HTTPException
 from typing import Any
 
 from etl.contracts import FactFamily, NormalizedRecord
@@ -34,8 +35,9 @@ VnFetch = Callable[[str], str]
 #: ``null``, a bare error string, ``{"data": [null]}`` — and ``.get`` on that raises
 #: AttributeError/TypeError. Uncaught, it aborted ``collect()`` and discarded the prices
 #: already parsed from every OTHER endpoint; these feeds are today-only, so that day was
-#: lost for all of them.
-_SOFT_ERRORS = (OSError, ValueError, KeyError, AttributeError, TypeError)
+#: lost for all of them. HTTPException covers a body cut off mid-transfer
+#: (IncompleteRead), which is not an OSError.
+_SOFT_ERRORS = (OSError, HTTPException, ValueError, KeyError, AttributeError, TypeError)
 
 
 def _http_fetch(url: str) -> str:

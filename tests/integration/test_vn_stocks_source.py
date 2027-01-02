@@ -240,3 +240,17 @@ def test_retry_budget_fits_the_ingest_job_time_limit() -> None:
 
     worst = m.FETCH_ATTEMPTS * m.FETCH_TIMEOUT_SECONDS + sum(m.FETCH_RETRY_BACKOFF_SECONDS)
     assert worst <= 32
+
+
+def test_truncated_body_skips_one_ticker_not_the_run() -> None:
+    """IncompleteRead is an HTTPException, not an OSError: one cut-off response used to
+    abort the run for every remaining ticker."""
+    from http.client import IncompleteRead
+
+    def fetch(url: str) -> str:
+        if "symbol=ACB" in url:
+            raise IncompleteRead(b"{")
+        return json.dumps({"t": [1767225600], "c": [20.1]})
+
+    source = VnStockHistorySource([_spec("ACB"), _spec("FPT")], date_from=0, date_to=1, fetch=fetch)
+    assert len(list(source.collect())) == 1
