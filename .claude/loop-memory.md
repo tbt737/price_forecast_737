@@ -4,6 +4,21 @@
      What shipped (files + contract) · invariants touched · gate numbers · new rules.
      No logs, no transcripts. Prune entries that stop being true. -->
 
+## 2027-01-02 CONSOLIDATE-4 — branch `claude/sharp-hopper-lyc8vg`, NOT merged
+Fast-forward of VN30-SECOND-PASS (`7tna8t`) plus three changes; merge this branch only.
+(1) A response cut off mid-body (`IncompleteRead`, not an OSError) aborted the equity run for every
+remaining ticker; now it costs that one endpoint. Same guard for VN domestic and NOAA.
+(2) NOAA `store_from: 2026-10-01`. The parser fix alone would have stored revised values since 1950
+under back-dated release dates (INV-3), insert-only and broadcast to every commodity as a feature.
+(3) Next's nested postcss overridden to 8.5.35: `npm audit --omit=dev` is now 0.
+Not taken from `j047o8` (2027-01-01): its retry passes, step report and stale-member list duplicate
+what is already here; its two distinct points are (1) and (2).
+**OPEN (owner):** merge; approve canonicalizing `mv_ml_daily_features_wide` (still a TABLE on
+2027-01-01, every refresh refused); a feed for garlic, chilli, onion, peanuts, robusta; how to date
+ONI history before 2026-10; 5 dev-only advisories need Vitest/jsdom majors.
+**Gates:** pytest 728 passed + 1 PG skip (that file also run on PG 16: 20 passed), vitest 82,
+ruff/mypy/tsc/eslint/build clean, built web server answers 200 on `/` and `/stocks`.
+
 ## 2026-12-31 VN30-SECOND-PASS — branch `claude/sharp-hopper-7tna8t`, NOT merged
 Fast-forward of CONSOLIDATE-3 (`7ezpdb`) plus two changes; merge this branch only.
 (1) Equity fetches that come back empty get one second pass after the full run (180 s budget), ported
